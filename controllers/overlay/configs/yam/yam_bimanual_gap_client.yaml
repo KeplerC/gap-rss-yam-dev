@@ -1,0 +1,61 @@
+# Both YAM follower arms driven by a graph-as-policy graph running in another
+# process (RoboSimStudio's robosimstudio_gap.real, or any host of
+# gap.envs.msgpack_bridge.MsgpackNumpyServer).
+#
+#   bash scripts/setup_can_yam_followers.sh          # can_follow_l / can_follow_r up at 1 Mbit
+#   uv run rr-session configs/yam/yam_bimanual_gap_client.yaml --no-tui
+#
+# gap_bridge connects OUT to the graph process's msgpack server and publishes
+# its targets; the robot nodes follow them. Until the server answers, every arm
+# holds where it was measured. The safety rules -- hold on silence, hold on a
+# lost link, joint speed clamps -- live in
+# robots_realtime/agents/client/yam_gap_client_agent.py, on this side.
+#
+# The robot configs are the stock ones. They read the CAN interface from
+# YAM_RIGHT_CAN / YAM_LEFT_CAN (default: the persistent names can_follow_r /
+# can_follow_l, which scripts/install_yam_can_udev.sh pins to your adapters'
+# serial numbers) and the gripper limits from YAM_GRIPPER_LIMITS /
+# YAM_GRIPPER_CALIBRATE; export those for a bench that differs.
+version: "1"
+
+session:
+  save_root: recordings
+
+nodes:
+  - type: AgentNode
+    name: gap_bridge
+    agent_class: robots_realtime.agents.client.yam_gap_client_agent:YamGapClientAgent
+    agent_kwargs:
+      arms: [right, left]
+      client_host: "127.0.0.1"
+      client_port: 9000
+      rate_hz: 100.0
+      # rad/s per joint: the hardware-side ceiling. The surface_prep graph's
+      # plans, streamed at 60 Hz, ask for 2-3 rad/s in transit (peaks 5); a
+      # ceiling below that makes the arm lag every trajectory and every settle
+      # wait for the lag. Lower it for a first run on an unfamiliar rig.
+      max_joint_speed: 3.0
+      max_gripper_speed: 2.0     # stroke fractions per second
+      stale_after_s: 0.5
+    loop_mode: fixed_rate
+    poll_freq: 100.0
+    state_topics:
+      right: yam_right/joint_state
+      left: yam_left/joint_state
+
+  # poll_freq puts the robot nodes on fixed-rate stepping so they publish
+  # joint_state before the bridge has anything to command. A subscriber-driven
+  # node steps only when a command arrives, and the bridge waits for state
+  # before it commands: a deadlock the teleop configs never meet because a
+  # leader arm publishes unprompted.
+  - type: RobotNode
+    name: yam_right
+    robot_config: robot_configs/yam/right.yaml
+    cmd_topic: gap_bridge/right_pos
+    poll_freq: 200.0
+
+  - type: RobotNode
+    name: yam_left
+    robot_config: robot_configs/yam/left.yaml
+    cmd_topic: gap_bridge/left_pos
+    poll_freq: 200.0

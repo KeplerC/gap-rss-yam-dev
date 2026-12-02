@@ -1,0 +1,134 @@
+# A bimanual i2rt YAM cell with an overhead RealSense D405 and a D405 on the
+# right wrist, driven through the controllers checkout's rr-session. The cell
+# the surface_prep rig was transcribed from (see tasks/surface_prep/staging.py
+# for the calibration it carries).
+#
+# Copy this file for another bench and change the serials; nothing in the code
+# names one. Read by tools/real_run.py --rig.
+
+# The controllers (robots_realtime) checkout, relative to this file, and the
+# rr-session config inside it that bridges both arms to this process.
+# session_env is exported to rr-session: the stock robot configs read the CAN
+# interface from YAM_RIGHT_CAN / YAM_LEFT_CAN (default can_follow_r / _l), so
+# a bench whose adapters keep their kernel names states them here rather than
+# renaming interfaces.
+controllers_dir: ../../../controllers
+session_config: configs/yam/yam_bimanual_gap_client.yaml
+session_env:
+  YAM_RIGHT_CAN: can0
+  YAM_LEFT_CAN: can1
+  # This bench's grippers open toward positive motor angles, the opposite of
+  # the stock configs' [0.0, -2.4]; with those limits the first command drives
+  # the jaws into their stop and the motors trip over-temperature. Let the
+  # driver measure the limits at startup instead (a short jaw sweep).
+  YAM_GRIPPER_LIMITS: "null"
+  YAM_GRIPPER_CALIBRATE: "true"
+  # MIT-mode gains, six arm joints then the gripper. The stock teleop values
+  # (kp 80/80/80/10/10/10) leave the wrist joints soft enough to sag a few
+  # degrees under gravity, which is a centimetre or two at the tool; these
+  # stiffen the wrist to the level i2rt's own yam.yml uses on joint 4.
+  # Lower them if the arm hums or overshoots; raise with care.
+  YAM_ARM_KP: "[100, 100, 100, 40, 30, 30, 20]"
+  YAM_ARM_KD: "[5, 5, 5, 2.0, 1.5, 1.5, 0.5]"
+
+bridge:
+  host: 127.0.0.1
+  port: 9000
+  republish_hz: 100
+
+# null = the task's own control rate (surface_prep: 60 Hz). Lower to move
+# slower than the graph was tuned for; the plans are dense joint trajectories
+# fed one waypoint per tick.
+control_hz: null
+
+# name: the arm as the task's embodiment declares it (arm_id 0 is the work arm).
+# bridge_key: the key on the wire; can_interface: the interface the session
+# will drive it on (for the preflight); adapter_serial: the gs_usb adapter
+# behind it, so the preflight can tell a swapped enumeration from a wiring
+# change.
+arms:
+  - name: right
+    bridge_key: right
+    can_interface: can0
+    adapter_serial: "0062005C594E501820313332"
+  - name: left
+    bridge_key: left
+    can_interface: can1
+    adapter_serial: "003D005C594E501820313332"
+
+# name: the camera as the task's rig declares it. The overhead stream is on a
+# USB 3 link and runs at the calibrated 1280x720; the wrist camera shares a
+# USB 2 link with the (unused) left wrist camera, which cannot carry 1280x720
+# RGB-D, so it runs at the rig's declared 640x480.
+# depth: what each camera may read, in metres; anything outside becomes "no
+# reading". The overhead sits 0.47 m above the work surface and the far edge
+# of the bench is under 0.7 m from it; the stereo depth of a smooth white
+# object still returns a few percent of pixels at several metres, and one of
+# those inside a segmentation mask puts a point under the table and a
+# graspable sponge outside every hand. The wrist camera never looks further
+# than the table from the hand.
+#
+# gain: auto solves a range gain from the work surface at startup. This D405
+# is used past its designed range and read the bench 13 mm low, 11 mm at
+# the near edge and 19 mm at the far -- a scale error of about 2.7% that
+# lowered every sponge top and bar crown it saw. The preflight prints the
+# fit; a gain outside 0.93..1.07 is reported and not applied.
+cameras:
+  - name: overhead
+    serial: "230322272858"
+    width: 1280
+    height: 720
+    fps: 15
+    depth: {min_m: 0.10, max_m: 0.75, gain: auto}
+  - name: right_wrist
+    serial: "218622273065"
+    width: 640
+    height: 480
+    fps: 15
+    depth: {min_m: 0.05, max_m: 0.60}
+
+# Jaw gap at gripper fraction 1.0 on the real hand, in metres. null = the same
+# as the sim hand's span (0.094 m for linear_4310). With self-calibrated
+# limits 1.0 is the full mechanical stroke (0.096 m), close enough to leave
+# null; a config with fixed limits short of full open should state the gap it
+# measures at 1.0, and robot.set_grip widths then come out right.
+gripper:
+  open_width_m: null
+
+# When a real move counts as done. The graph's tolerances (0.01 rad, 4 mm)
+# are what a sim arm on stiff servos reaches in a few ticks; this arm under
+# gravity settles a few millimetres short and stays there, so a move also
+# ends when its error has stopped changing (by less than the epsilon) for
+# the settle window. A settled servo within arrival_tolerance_m reports the
+# goal as reached.
+# correct_steady_state: after a joint move settles short of its goal, push
+# the command by the residual and settle again (at most max_corrections
+# times, never more than bias_max_rad per joint), so the arm ends on the
+# goal rather than where its servo's steady-state error left it.
+motion:
+  settle_window_s: 0.25
+  settle_epsilon_rad: 0.002
+  settle_epsilon_m: 0.0005
+  arrival_tolerance_m: 0.015
+  correct_steady_state: true
+  max_corrections: 3
+  bias_max_rad: 0.15
+
+# An arm whose state stops arriving for this long (its robot node died, its
+# CAN adapter fell off USB) stops the run; the other arm holds.
+stale_after_s: 0.5
+
+# The home posture, and when the arms are eased to it (over `seconds`).
+# home_q is THE home on this bench: what the graph's robot.go_home drives
+# to, where a run starts (at_start) and ends (on_exit), and what the page's
+# Home button goes to. The YAM rests folded at all-zero joints, and that is
+# also where it is safe to release torque. null would use the embodiment's
+# home, the raised posture a sim episode begins from.
+homing:
+  at_start: true
+  on_exit: true
+  seconds: 5.0
+  home_q: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+warmup_frames: 15
+connect_timeout_s: 120

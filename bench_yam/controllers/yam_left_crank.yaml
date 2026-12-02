@@ -1,0 +1,27 @@
+# The left YAM follower on the shamakg bench, for rr-session.
+#
+# Built by i2rt's own get_yam_robot -- the factory yam-bimanual-calib and
+# grasp-anything-agent drive these arms with -- from the i2rt build vendored in
+# bench_yam/third_party/i2rt_120c3c8 (put first on rr-session's PYTHONPATH by
+# bench_yam/rig_shamakg.yaml). That gives this arm i2rt's own model of the YAM v1 +
+# crank_4310 for gravity compensation, its yam_v1.yml gains and per-joint gravity
+# factors, and its crank force limiter. Nothing here is tuned by hand; the
+# arguments are the ones grasp-anything-agent passes:
+#   * channel can1: the left arm's CAN adapter (…3234, USB 1-6) since 2026-12-01; can0
+#     on 2026-10-21 (rig_shamakg.yaml
+#     pins it by adapter serial; kernel names can swap between boots);
+#   * ee_mass 0.676219 kg and gripper_limits_override: yam-bimanual-calib config.yaml
+#     (ee_mass_kg, gripper_limits) for this arm, as grasp-anything-agent reads them;
+#   * zero_gravity_mode false: hold the current pose when the node starts rather
+#     than float in gravity-compensation idle until the first command.
+_target_: i2rt.robots.get_robot.get_yam_robot
+channel: "can1"
+arm_type:
+  _target_: i2rt.robots.utils.ArmType
+  value: "yam"
+gripper_type:
+  _target_: i2rt.robots.utils.GripperType
+  value: "crank_4310"
+ee_mass: 0.676219
+gripper_limits_override: [0.08525978, -2.88681621]
+zero_gravity_mode: false

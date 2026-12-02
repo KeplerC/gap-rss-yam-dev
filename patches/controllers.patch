@@ -1,0 +1,375 @@
+diff --git a/pyproject.toml b/pyproject.toml
+index 4e91619..4626fe8 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -71,6 +71,10 @@ override-dependencies = [
+     # dm_control>=1.0.30 only needs mujoco>=3.3.2, so 3.5.0 is fine for all.
+     "mujoco>=3.5.0",
+     "tyro>=1.0.1",
++    # ruckig==0.15.3 (i2rt's pin) has no wheel and its sdist no longer builds
++    # under scikit-build-core>=0.10; only i2rt.flow_base (mobile base) imports
++    # it, and the ruckig API it uses is unchanged in 0.19, which ships wheels.
++    "ruckig>=0.19",
+ ]
+ 
+ [tool.setuptools.packages.find]
+diff --git a/robot_configs/yam/left.yaml b/robot_configs/yam/left.yaml
+index 4815b29..a210974 100644
+--- a/robot_configs/yam/left.yaml
++++ b/robot_configs/yam/left.yaml
+@@ -12,7 +12,9 @@ motor_chain:
+   motor_offset: [0, 0, 0, 0, 0, 0, 0]
+   motor_direction: [1, 1, 1, 1, 1, 1, 1]
+   # channel: "can_left"
+-  channel: "can_follow_l"
++  # The interface this arm is on. can_follow_l where the udev rule names it so
++  # (scripts/install_yam_can_udev.sh); a launcher may set YAM_LEFT_CAN instead.
++  channel: "${YAM_LEFT_CAN:-can_follow_l}"
+   motor_chain_name: "yam_left"
+   receive_mode:
+     _target_: i2rt.motor_drivers.dm_driver.ReceiveMode
+@@ -20,8 +22,12 @@ motor_chain:
+ xml_path: "dependencies/i2rt/i2rt/robot_models/arm/yam/yam.xml"
+ gravity_comp_factor: 1.3
+ gripper_index: 6
+-kp: [80, 80, 80, 10, 10, 10, 20]
+-kd: [5, 5, 5, 1.5, 1.5, 1.5, 0.5]
++# MIT-mode gains per motor (six arm joints, then the gripper). The stock
++# values suit teleoperation, where a compliant wrist is a feature; a bench
++# driving the arm to commanded poses may set YAM_ARM_KP / YAM_ARM_KD stiffer
++# (i2rt's own yam.yml runs joint 4 at kp 40) rather than editing this file.
++kp: "${YAM_ARM_KP:-[80, 80, 80, 10, 10, 10, 20]}"
++kd: "${YAM_ARM_KD:-[5, 5, 5, 1.5, 1.5, 1.5, 0.5]}"
+ joint_limits:
+   - [-2.09, 3.14]
+   - [0, 3.14]
+@@ -29,6 +35,13 @@ joint_limits:
+   - [-1.35, 1.35]
+   - [-1.50, 1.50]
+   - [-2.00, 2.00]
+-gripper_limits: [0.0, -2.4] # a smaller opening, full opening is -2.7
++# [closed, open] motor angles, or null to let the driver measure them at
++# startup (a short jaw sweep) when enable_gripper_calibration is true. A
++# gripper whose open direction differs from these limits stalls against its
++# stop on the first command and trips the motor's over-temperature flag, so a
++# bench whose jaws run the other way sets YAM_GRIPPER_LIMITS=null and
++# YAM_GRIPPER_CALIBRATE=true rather than editing this file.
++gripper_limits: "${YAM_GRIPPER_LIMITS:-[0.0, -2.4]}" # a smaller opening, full opening is -2.7
++enable_gripper_calibration: "${YAM_GRIPPER_CALIBRATE:-false}"
+ limit_gripper_force: 50.0
+ # gripper_type: "yam_small"
+diff --git a/robot_configs/yam/right.yaml b/robot_configs/yam/right.yaml
+index d2e22f4..df70315 100644
+--- a/robot_configs/yam/right.yaml
++++ b/robot_configs/yam/right.yaml
+@@ -12,7 +12,9 @@ motor_chain:
+   motor_offset: [0, 0, 0, 0, 0, 0, 0]
+   motor_direction: [1, 1, 1, 1, 1, 1, 1]
+   # channel: "can_right"
+-  channel: "can_follow_r"
++  # The interface this arm is on. can_follow_r where the udev rule names it so
++  # (scripts/install_yam_can_udev.sh); a launcher may set YAM_RIGHT_CAN instead.
++  channel: "${YAM_RIGHT_CAN:-can_follow_r}"
+   motor_chain_name: "yam_right"
+   receive_mode:
+     _target_: i2rt.motor_drivers.dm_driver.ReceiveMode
+@@ -20,8 +22,12 @@ motor_chain:
+ xml_path: "dependencies/i2rt/i2rt/robot_models/arm/yam/yam.xml"
+ gravity_comp_factor: 1.3
+ gripper_index: 6
+-kp: [80, 80, 80, 10, 10, 10, 20]
+-kd: [5, 5, 5, 1.5, 1.5, 1.5, 0.5]
++# MIT-mode gains per motor (six arm joints, then the gripper). The stock
++# values suit teleoperation, where a compliant wrist is a feature; a bench
++# driving the arm to commanded poses may set YAM_ARM_KP / YAM_ARM_KD stiffer
++# (i2rt's own yam.yml runs joint 4 at kp 40) rather than editing this file.
++kp: "${YAM_ARM_KP:-[80, 80, 80, 10, 10, 10, 20]}"
++kd: "${YAM_ARM_KD:-[5, 5, 5, 1.5, 1.5, 1.5, 0.5]}"
+ joint_limits:
+   - [-2.09, 3.14]
+   - [0, 3.14]
+@@ -29,6 +35,13 @@ joint_limits:
+   - [-1.35, 1.35]
+   - [-1.50, 1.50]
+   - [-2.00, 2.00]
+-gripper_limits: [0.0, -2.4] # a smaller opening, full opening is -2.7
++# [closed, open] motor angles, or null to let the driver measure them at
++# startup (a short jaw sweep) when enable_gripper_calibration is true. A
++# gripper whose open direction differs from these limits stalls against its
++# stop on the first command and trips the motor's over-temperature flag, so a
++# bench whose jaws run the other way sets YAM_GRIPPER_LIMITS=null and
++# YAM_GRIPPER_CALIBRATE=true rather than editing this file.
++gripper_limits: "${YAM_GRIPPER_LIMITS:-[0.0, -2.4]}" # a smaller opening, full opening is -2.7
++enable_gripper_calibration: "${YAM_GRIPPER_CALIBRATE:-false}"
+ limit_gripper_force: 50.0
+ # gripper_type: "yam_small"
+diff --git a/robots_realtime/runtime/agent_node.py b/robots_realtime/runtime/agent_node.py
+index d67521a..bdeaf4f 100644
+--- a/robots_realtime/runtime/agent_node.py
++++ b/robots_realtime/runtime/agent_node.py
+@@ -135,15 +135,21 @@ class AgentNode(Node):
+         return getattr(mod, cls_name)(**self._agent_kwargs)
+ 
+     def step(self) -> None:
+-        obs: dict = {"timestamp": time.time()}
++        # "_stamps" carries each input's own timestamp (the publisher's ts, as
++        # the subscriber recorded it), so an agent can tell a live input from
++        # the last message of a node that has since died -- the bus keeps the
++        # last message forever. Underscored, so _publish_commands skips it.
++        obs: dict = {"timestamp": time.time(), "_stamps": {}}
+         for obs_key, topic in self._state_topics.items():
+             data = self.get_latest(topic)
+             if data is not None:
+                 obs[obs_key] = data
++                obs["_stamps"][obs_key] = self.get_timestamp(topic)
+         for obs_key, topic in self._image_topics.items():
+             data = self.get_latest(topic)
+             if data is not None:
+                 obs[obs_key] = data
++                obs["_stamps"][obs_key] = self.get_timestamp(topic)
+ 
+         action = self._agent.act(obs)
+         ts = time.time()
+diff --git a/robots_realtime/runtime/environment/robot_node.py b/robots_realtime/runtime/environment/robot_node.py
+index d83d82b..ff46964 100644
+--- a/robots_realtime/runtime/environment/robot_node.py
++++ b/robots_realtime/runtime/environment/robot_node.py
+@@ -41,10 +41,18 @@ def _resolve(obj):
+ 
+ 
+ def _instantiate_from_target_yaml(config_path: str):
+-    """Load a YAML config and recursively instantiate all ``_target_`` objects."""
++    """Load a YAML config and recursively instantiate all ``_target_`` objects.
++
++    ``${VAR}`` / ``${VAR:-default}`` in string values are filled from the
++    environment first (see :mod:`robots_realtime.utils.config_interpolation`),
++    which is how one robot config serves benches whose CAN interfaces are
++    named differently.
++    """
++    from robots_realtime.utils.config_interpolation import interpolate_env
++
+     with open(config_path) as f:
+         cfg = _yaml.safe_load(f)
+-    return _resolve(cfg)
++    return _resolve(interpolate_env(cfg))
+ 
+ 
+ class RobotNode(Node):
+diff --git a/uv.lock b/uv.lock
+index bc58438..6dda2d1 100644
+--- a/uv.lock
++++ b/uv.lock
+@@ -13,6 +13,7 @@ resolution-markers = [
+ overrides = [
+     { name = "mujoco", specifier = ">=3.5.0" },
+     { name = "numpy", specifier = "==1.26.4" },
++    { name = "ruckig", specifier = ">=0.19" },
+     { name = "tyro", specifier = ">=1.0.1" },
+ ]
+ 
+@@ -990,12 +991,11 @@ hf-transfer = [
+ 
+ [[package]]
+ name = "i2rt"
+-version = "0.0.1"
++version = "1.1.2"
+ source = { editable = "dependencies/i2rt" }
+ dependencies = [
+     { name = "click" },
+     { name = "dm-env" },
+-    { name = "evdev", marker = "sys_platform == 'linux'" },
+     { name = "mink" },
+     { name = "mujoco" },
+     { name = "numpy" },
+@@ -1003,6 +1003,7 @@ dependencies = [
+     { name = "pydantic" },
+     { name = "pygame" },
+     { name = "python-can" },
++    { name = "pyyaml" },
+     { name = "qpsolvers", extra = ["quadprog"] },
+     { name = "ruckig" },
+     { name = "threadpoolctl" },
+@@ -1014,24 +1015,35 @@ dependencies = [
+ requires-dist = [
+     { name = "click", specifier = "<8.2.0" },
+     { name = "dm-env", specifier = "==1.6" },
+-    { name = "evdev", marker = "sys_platform == 'linux'", specifier = "==1.9.2" },
+     { name = "mink", specifier = ">=0.0.13" },
+-    { name = "mujoco", specifier = "==3.3.5" },
++    { name = "mujoco", specifier = ">=3.3.5" },
+     { name = "numpy", specifier = "==2.2.6" },
+     { name = "portal", specifier = "==3.7.3" },
+     { name = "pydantic", specifier = ">=2.0" },
+     { name = "pygame", specifier = "==2.6.1" },
+-    { name = "pytest", marker = "extra == 'dev'", specifier = "==8.4.0" },
++    { name = "pyright", marker = "extra == 'dev'", specifier = ">=1.1.408" },
++    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.4.0" },
+     { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=3.8.0" },
+     { name = "python-can", specifier = "==4.5.0" },
++    { name = "pyyaml", specifier = ">=6.0.0" },
+     { name = "qpsolvers", extras = ["quadprog"], specifier = "==4.7.1" },
+     { name = "ruckig", specifier = "==0.15.3" },
++    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.15.6" },
+     { name = "threadpoolctl", specifier = "==3.6.0" },
+     { name = "tyro", specifier = "==0.9.26" },
+     { name = "viser", specifier = ">=0.2.0" },
+ ]
+ provides-extras = ["dev"]
+ 
++[package.metadata.requires-dev]
++dev = [
++    { name = "pre-commit", specifier = ">=4.5.1" },
++    { name = "pyright", specifier = ">=1.1.408" },
++    { name = "pytest", specifier = ">=8.4.0" },
++    { name = "pytest-xdist", specifier = ">=3.8.0" },
++    { name = "ruff", specifier = ">=0.15.6" },
++]
++
+ [[package]]
+ name = "idna"
+ version = "3.11"
+@@ -1946,7 +1958,7 @@ name = "nvidia-cudnn-cu12"
+ version = "9.5.1.17"
+ source = { registry = "https://pypi.org/simple" }
+ dependencies = [
+-    { name = "nvidia-cublas-cu12", marker = "sys_platform == 'linux'" },
++    { name = "nvidia-cublas-cu12" },
+ ]
+ wheels = [
+     { url = "https://files.pythonhosted.org/packages/2a/78/4535c9c7f859a64781e43c969a3a7e84c54634e319a996d43ef32ce46f83/nvidia_cudnn_cu12-9.5.1.17-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:30ac3869f6db17d170e0e556dd6cc5eee02647abc31ca856634d5a40f82c15b2", size = 570988386, upload-time = "2024-10-25T19:54:26.39Z" },
+@@ -1957,7 +1969,7 @@ name = "nvidia-cufft-cu12"
+ version = "11.3.0.4"
+ source = { registry = "https://pypi.org/simple" }
+ dependencies = [
+-    { name = "nvidia-nvjitlink-cu12", marker = "sys_platform == 'linux'" },
++    { name = "nvidia-nvjitlink-cu12" },
+ ]
+ wheels = [
+     { url = "https://files.pythonhosted.org/packages/8f/16/73727675941ab8e6ffd86ca3a4b7b47065edcca7a997920b831f8147c99d/nvidia_cufft_cu12-11.3.0.4-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:ccba62eb9cef5559abd5e0d54ceed2d9934030f51163df018532142a8ec533e5", size = 200221632, upload-time = "2024-11-20T17:41:32.357Z" },
+@@ -1986,9 +1998,9 @@ name = "nvidia-cusolver-cu12"
+ version = "11.7.1.2"
+ source = { registry = "https://pypi.org/simple" }
+ dependencies = [
+-    { name = "nvidia-cublas-cu12", marker = "sys_platform == 'linux'" },
+-    { name = "nvidia-cusparse-cu12", marker = "sys_platform == 'linux'" },
+-    { name = "nvidia-nvjitlink-cu12", marker = "sys_platform == 'linux'" },
++    { name = "nvidia-cublas-cu12" },
++    { name = "nvidia-cusparse-cu12" },
++    { name = "nvidia-nvjitlink-cu12" },
+ ]
+ wheels = [
+     { url = "https://files.pythonhosted.org/packages/f0/6e/c2cf12c9ff8b872e92b4a5740701e51ff17689c4d726fca91875b07f655d/nvidia_cusolver_cu12-11.7.1.2-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:e9e49843a7707e42022babb9bcfa33c29857a93b88020c4e4434656a655b698c", size = 158229790, upload-time = "2024-11-20T17:43:43.211Z" },
+@@ -2000,7 +2012,7 @@ name = "nvidia-cusparse-cu12"
+ version = "12.5.4.2"
+ source = { registry = "https://pypi.org/simple" }
+ dependencies = [
+-    { name = "nvidia-nvjitlink-cu12", marker = "sys_platform == 'linux'" },
++    { name = "nvidia-nvjitlink-cu12" },
+ ]
+ wheels = [
+     { url = "https://files.pythonhosted.org/packages/06/1e/b8b7c2f4099a37b96af5c9bb158632ea9e5d9d27d7391d7eb8fc45236674/nvidia_cusparse_cu12-12.5.4.2-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:7556d9eca156e18184b94947ade0fba5bb47d69cec46bf8660fd2c71a4b48b73", size = 216561367, upload-time = "2024-11-20T17:44:54.824Z" },
+@@ -2275,7 +2287,7 @@ name = "pexpect"
+ version = "4.9.0"
+ source = { registry = "https://pypi.org/simple" }
+ dependencies = [
+-    { name = "ptyprocess", marker = "sys_platform != 'emscripten' and sys_platform != 'win32'" },
++    { name = "ptyprocess" },
+ ]
+ sdist = { url = "https://files.pythonhosted.org/packages/42/92/cc564bf6381ff43ce1f4d06852fc19a2f11d180f23dc32d9588bee2f149d/pexpect-4.9.0.tar.gz", hash = "sha256:ee7d41123f3c9911050ea2c2dac107568dc43b2d3b0c7557a33212c398ead30f", size = 166450, upload-time = "2023-11-25T09:07:26.339Z" }
+ wheels = [
+@@ -2609,10 +2621,10 @@ name = "pyobjc-framework-applicationservices"
+ version = "12.1"
+ source = { registry = "https://pypi.org/simple" }
+ dependencies = [
+-    { name = "pyobjc-core", marker = "sys_platform == 'darwin'" },
+-    { name = "pyobjc-framework-cocoa", marker = "sys_platform == 'darwin'" },
+-    { name = "pyobjc-framework-coretext", marker = "sys_platform == 'darwin'" },
+-    { name = "pyobjc-framework-quartz", marker = "sys_platform == 'darwin'" },
++    { name = "pyobjc-core" },
++    { name = "pyobjc-framework-cocoa" },
++    { name = "pyobjc-framework-coretext" },
++    { name = "pyobjc-framework-quartz" },
+ ]
+ sdist = { url = "https://files.pythonhosted.org/packages/be/6a/d4e613c8e926a5744fc47a9e9fea08384a510dc4f27d844f7ad7a2d793bd/pyobjc_framework_applicationservices-12.1.tar.gz", hash = "sha256:c06abb74f119bc27aeb41bf1aef8102c0ae1288aec1ac8665ea186a067a8945b", size = 103247, upload-time = "2025-11-14T10:08:52.18Z" }
+ wheels = [
+@@ -2624,7 +2636,7 @@ name = "pyobjc-framework-cocoa"
+ version = "12.1"
+ source = { registry = "https://pypi.org/simple" }
+ dependencies = [
+-    { name = "pyobjc-core", marker = "sys_platform == 'darwin'" },
++    { name = "pyobjc-core" },
+ ]
+ sdist = { url = "https://files.pythonhosted.org/packages/02/a3/16ca9a15e77c061a9250afbae2eae26f2e1579eb8ca9462ae2d2c71e1169/pyobjc_framework_cocoa-12.1.tar.gz", hash = "sha256:5556c87db95711b985d5efdaaf01c917ddd41d148b1e52a0c66b1a2e2c5c1640", size = 2772191, upload-time = "2025-11-14T10:13:02.069Z" }
+ wheels = [
+@@ -2636,9 +2648,9 @@ name = "pyobjc-framework-coretext"
+ version = "12.1"
+ source = { registry = "https://pypi.org/simple" }
+ dependencies = [
+-    { name = "pyobjc-core", marker = "sys_platform == 'darwin'" },
+-    { name = "pyobjc-framework-cocoa", marker = "sys_platform == 'darwin'" },
+-    { name = "pyobjc-framework-quartz", marker = "sys_platform == 'darwin'" },
++    { name = "pyobjc-core" },
++    { name = "pyobjc-framework-cocoa" },
++    { name = "pyobjc-framework-quartz" },
+ ]
+ sdist = { url = "https://files.pythonhosted.org/packages/29/da/682c9c92a39f713bd3c56e7375fa8f1b10ad558ecb075258ab6f1cdd4a6d/pyobjc_framework_coretext-12.1.tar.gz", hash = "sha256:e0adb717738fae395dc645c9e8a10bb5f6a4277e73cba8fa2a57f3b518e71da5", size = 90124, upload-time = "2025-11-14T10:14:38.596Z" }
+ wheels = [
+@@ -2650,8 +2662,8 @@ name = "pyobjc-framework-quartz"
+ version = "12.1"
+ source = { registry = "https://pypi.org/simple" }
+ dependencies = [
+-    { name = "pyobjc-core", marker = "sys_platform == 'darwin'" },
+-    { name = "pyobjc-framework-cocoa", marker = "sys_platform == 'darwin'" },
++    { name = "pyobjc-core" },
++    { name = "pyobjc-framework-cocoa" },
+ ]
+ sdist = { url = "https://files.pythonhosted.org/packages/94/18/cc59f3d4355c9456fc945eae7fe8797003c4da99212dd531ad1b0de8a0c6/pyobjc_framework_quartz-12.1.tar.gz", hash = "sha256:27f782f3513ac88ec9b6c82d9767eef95a5cf4175ce88a1e5a65875fee799608", size = 3159099, upload-time = "2025-11-14T10:21:24.31Z" }
+ wheels = [
+@@ -3140,9 +3152,16 @@ wheels = [
+ 
+ [[package]]
+ name = "ruckig"
+-version = "0.15.3"
++version = "0.19.4"
+ source = { registry = "https://pypi.org/simple" }
+-sdist = { url = "https://files.pythonhosted.org/packages/bc/b7/d3d7c7f507ce8b6a7558418468e796d462dd2053ff3c555727c3f384941e/ruckig-0.15.3.tar.gz", hash = "sha256:48f68535080a594e45275201896c3a71123ac4a64c668eb3cf10b8bc42f34183", size = 870129, upload-time = "2025-05-16T14:04:55.521Z" }
++sdist = { url = "https://files.pythonhosted.org/packages/4a/2a/d1c1639bf76699ab1c3c1281101372f2b749d0ad8aee4c19200947b92785/ruckig-0.19.4.tar.gz", hash = "sha256:71d003bf0ff9aa0031d4520b0290a5ffa6458149f5afce8be3ed6d6fba49ea64", size = 886607, upload-time = "2026-07-15T06:59:43.034Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/0d/00/815fe81a7df845522e72d8e2c7f3f8178f737735bf92473a9da235e0e3ed/ruckig-0.19.4-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:ac6133b08be5717d58fcb997d4ff3f0fa7e5427b2ae152c43e6a896a7694c0b0", size = 689081, upload-time = "2026-07-15T06:58:55.022Z" },
++    { url = "https://files.pythonhosted.org/packages/52/60/a8b7ebc2ee187a05d878a6c48b63a9a1bce5b9c1393ced89eeb959d9492c/ruckig-0.19.4-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:0ce3d7f701ba26eed841561ba2ed1a1804087afc1e996e83b5cd85bf6632e6c4", size = 1062888, upload-time = "2026-07-15T06:58:56.751Z" },
++    { url = "https://files.pythonhosted.org/packages/c0/ef/4684a822e0ab0ac592615266f62fcf2f208b271d6a2735326db580936f42/ruckig-0.19.4-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:cdf8c0a1643a840a2aa4245edf38b35eac19985550fda8771862f9f1c4b12e77", size = 1561172, upload-time = "2026-07-15T06:58:58.296Z" },
++    { url = "https://files.pythonhosted.org/packages/a8/74/26b471a0f3b3240f752e49a144b7d6a2b3e50d9a689e176598b3f8d89699/ruckig-0.19.4-cp311-cp311-win32.whl", hash = "sha256:d90f6c838291212acc9483f8115660c9a93595d4d4f6b3acd79f69e9da865874", size = 1306705, upload-time = "2026-07-15T06:59:00.453Z" },
++    { url = "https://files.pythonhosted.org/packages/c6/ae/fbec06c9631d271ffa29a75c11312995c42e6d17f77480b75ca1aaec07db/ruckig-0.19.4-cp311-cp311-win_amd64.whl", hash = "sha256:e90a7dafdffc03cac4d69df26d8b5ef2f0999e78fba41c59a31e18de7b6e2377", size = 1534816, upload-time = "2026-07-15T06:59:02.185Z" },
++]
+ 
+ [[package]]
+ name = "ruff"
+@@ -3543,7 +3562,7 @@ name = "triton"
+ version = "3.3.1"
+ source = { registry = "https://pypi.org/simple" }
+ dependencies = [
+-    { name = "setuptools", marker = "sys_platform == 'linux'" },
++    { name = "setuptools" },
+ ]
+ wheels = [
+     { url = "https://files.pythonhosted.org/packages/21/2f/3e56ea7b58f80ff68899b1dbe810ff257c9d177d288c6b0f55bf2fe4eb50/triton-3.3.1-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:b31e3aa26f8cb3cc5bf4e187bf737cbacf17311e1112b781d4a059353dfd731b", size = 155689937, upload-time = "2025-05-29T23:39:44.182Z" },
+@@ -3720,12 +3739,17 @@ wheels = [
+ 
+ [[package]]
+ name = "warp-lang"
+-version = "1.13.0.dev20260225"
++version = "1.17.0"
+ source = { registry = "https://pypi.org/simple" }
+ dependencies = [
+     { name = "numpy" },
+ ]
+-sdist = { url = "https://files.pythonhosted.org/packages/99/37/3e2127007c18fa8737dc48339e2cc5c97b1052a985a3cde91e326198c1e9/warp_lang-1.13.0.dev20260225.tar.gz", hash = "sha256:a8cff7048d33ad558de68bd9f964e8f80152758e78cbbc2eb79d1887efc1797b", size = 5067, upload-time = "2026-02-25T09:14:11.621Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/be/b0/9b1de407fa10b380f5ca4ed1c3e5b129be55ea26a927c7a49e45cdde14b0/warp_lang-1.17.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:f2fec43afb81caa2190c0b7fa3aaf4d869f3599839f0c40b9ead84331f91e993", size = 27544218, upload-time = "2026-08-31T05:52:29.177Z" },
++    { url = "https://files.pythonhosted.org/packages/a6/a1/e11aa6898e8bbb6910e89fe31a3338fb2566f038912010875c072e6dafd1/warp_lang-1.17.0-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:47cd93636828dd16e55eeb4e77a0e3547b5fb0f383000a3d228629df68f28fd8", size = 164347636, upload-time = "2026-08-31T05:53:14.441Z" },
++    { url = "https://files.pythonhosted.org/packages/6e/4f/a17b1f0ebfeabe37326f01afb6109961f20a0165c1258242f46d10a554f5/warp_lang-1.17.0-py3-none-manylinux_2_34_aarch64.whl", hash = "sha256:5051271048da956a8b94e2db9771ce60ce9591a3ac5bb49037f3d6812d1eea00", size = 172665443, upload-time = "2026-08-31T05:53:52.47Z" },
++    { url = "https://files.pythonhosted.org/packages/ff/7a/36306a503085cbfc79c35a28e441c59dd1d8070d2dd65152345ebf2dfec2/warp_lang-1.17.0-py3-none-win_amd64.whl", hash = "sha256:ca35c82242a7553046f09023bbe56750b5c3d9af72625bd1a905a56d3189771d", size = 151236515, upload-time = "2026-08-31T05:54:27.944Z" },
++]
+ 
+ [[package]]
+ name = "wcwidth"

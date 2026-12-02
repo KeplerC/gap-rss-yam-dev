@@ -1,0 +1,253 @@
+{
+  "version": 3,
+  "meta": {
+    "name": "bench-look-and-perceive",
+    "description": "First live step on the wrist-camera bench: stow the left arm, stand the right wrist camera over the work area, perceive the bar, stripe and sponge, and go home. No grasp, no contact. Shares its scripts with 20261021-left-arm-bar-hold."
+  },
+  "requires": {
+    "tools": [
+      "sam3.segment_text",
+      "geometry.mask_to_world_points"
+    ]
+  },
+  "nodes": {
+    "perceive": {
+      "type": "subgraph",
+      "ref": "perceive_sg"
+    },
+    "home": {
+      "type": "subgraph",
+      "ref": "home_sg"
+    },
+    "done": {
+      "type": "end",
+      "status": "success"
+    },
+    "abort": {
+      "type": "end",
+      "status": "failure",
+      "recovery": [
+        {
+          "tool": "robot.go_home",
+          "inputs": {
+            "arm_id": 0
+          }
+        }
+      ]
+    }
+  },
+  "edges": [
+    [
+      "START",
+      "perceive"
+    ]
+  ],
+  "conditional_edges": {
+    "perceive": {
+      "router_field": "exit",
+      "mapping": {
+        "located": "home",
+        "not_found": "abort"
+      }
+    },
+    "home": {
+      "router_field": "exit",
+      "mapping": {
+        "homed": "done",
+        "home_failed": "abort"
+      }
+    }
+  },
+  "subgraphs": {
+    "perceive_sg": {
+      "skill": "generated",
+      "inputs": {},
+      "outputs": {
+        "grasp_pose": {
+          "$ref": "plan.grasp_pose"
+        },
+        "grasp_rotation_flipped": {
+          "$ref": "plan.grasp_rotation_flipped"
+        },
+        "place_pose": {
+          "$ref": "plan.place_pose"
+        },
+        "wipe_a": {
+          "$ref": "plan.wipe_a"
+        },
+        "wipe_b": {
+          "$ref": "plan.wipe_b"
+        },
+        "grip_width": {
+          "$ref": "plan.grip_width"
+        },
+        "bar_axis": {
+          "$ref": "bar.bar_axis"
+        },
+        "bar_top_z": {
+          "$ref": "bar.bar_top_z"
+        },
+        "bar_end_low": {
+          "$ref": "bar.bar_end_low"
+        },
+        "bar_end_high": {
+          "$ref": "bar.bar_end_high"
+        },
+        "wipe_p0": {
+          "$ref": "bar.wipe_p0"
+        },
+        "wipe_p1": {
+          "$ref": "bar.wipe_p1"
+        }
+      },
+      "nodes": {
+        "stow_support": {
+          "type": "tool",
+          "tool": "robot.go_home",
+          "inputs": {
+            "arm_id": 1
+          }
+        },
+        "observe": {
+          "type": "tool",
+          "tool": "robot.get_observation",
+          "inputs": {}
+        },
+        "bar": {
+          "type": "script",
+          "script": "scripts/perceive/locate_bar.py",
+          "inputs": {
+            "cameras": {
+              "$ref": "observe.cameras"
+            },
+            "reserve_end": "left",
+            "reserve_m": 0.09,
+            "camera_name": "overhead",
+            "find_stripe": false,
+            "wipe_fraction": 0.4
+          }
+        },
+        "plan": {
+          "type": "script",
+          "script": "scripts/perceive/plan_pick_and_wipe.py",
+          "inputs": {
+            "cameras": {
+              "$ref": "observe.cameras"
+            },
+            "bar_axis": {
+              "$ref": "bar.bar_axis"
+            },
+            "bar_top_z": {
+              "$ref": "bar.bar_top_z"
+            },
+            "wipe_p0": {
+              "$ref": "bar.wipe_p0"
+            },
+            "wipe_p1": {
+              "$ref": "bar.wipe_p1"
+            },
+            "arm_id": 0,
+            "grip_depth_m": 0.022,
+            "press_m": 0.03,
+            "camera_name": "right_wrist",
+            "max_depth_fraction": 0.75
+          }
+        },
+        "located": {
+          "type": "noop"
+        },
+        "look": {
+          "type": "script",
+          "script": "scripts/perceive/look_from_above.py",
+          "inputs": {
+            "look_at": {
+              "x": 0.6,
+              "y": -0.3
+            },
+            "arm_id": 0,
+            "camera_name": "right_wrist",
+            "target_query": "white sponge",
+            "seed_camera": "overhead"
+          }
+        }
+      },
+      "edges": [
+        [
+          "START",
+          "stow_support"
+        ],
+        [
+          "stow_support",
+          "look"
+        ],
+        [
+          "look",
+          "observe"
+        ],
+        [
+          "observe",
+          "bar"
+        ],
+        [
+          "bar",
+          "plan"
+        ],
+        [
+          "plan",
+          "located"
+        ],
+        [
+          "located",
+          "END"
+        ]
+      ],
+      "conditional_edges": {},
+      "exit": {
+        "router_field": null,
+        "success_values": [
+          "located"
+        ]
+      },
+      "on_error": "not_found"
+    },
+    "home_sg": {
+      "skill": "generated",
+      "inputs": {},
+      "outputs": {},
+      "nodes": {
+        "go": {
+          "type": "tool",
+          "tool": "robot.go_home",
+          "inputs": {
+            "arm_id": 0
+          }
+        },
+        "homed": {
+          "type": "noop"
+        }
+      },
+      "edges": [
+        [
+          "START",
+          "go"
+        ],
+        [
+          "go",
+          "homed"
+        ],
+        [
+          "homed",
+          "END"
+        ]
+      ],
+      "conditional_edges": {},
+      "exit": {
+        "router_field": null,
+        "success_values": [
+          "homed"
+        ]
+      },
+      "on_error": "home_failed"
+    }
+  }
+}

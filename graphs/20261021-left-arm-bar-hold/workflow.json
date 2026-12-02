@@ -1,0 +1,944 @@
+{
+  "version": 3,
+  "meta": {
+    "name": "sponge-wipe-grab-bar-left-hold",
+    "description": "Vision-only, the whole grab bar from the overhead camera, the white sponge from the right wrist camera, which the right arm first lifts over it (aimed by the overhead camera); the left arm (arm 1) takes hold of the bar beside the stripe, on its own side, at the same time as the right arm (arm 0) looks for, picks and checks the sponge (the two run as one parallel super-step and join before the wipe); the right arm then presses it onto the stripe and rubs end to end; the left arm lets go and homes while the right puts the sponge back on the spot it came from. Derived from 20260913_143505-1aaa9257, which stowed arm 1."
+  },
+  "requires": {
+    "tools": [
+      "sam3.segment_text",
+      "geometry.mask_to_world_points"
+    ]
+  },
+  "nodes": {
+    "wipe": {
+      "type": "subgraph",
+      "ref": "wipe_sg",
+      "inputs": {
+        "wipe_a": {
+          "$ref": "pick.wipe_a"
+        },
+        "wipe_b": {
+          "$ref": "pick.wipe_b"
+        },
+        "grip_width": {
+          "$ref": "pick.grip_width"
+        },
+        "carry_rotation": {
+          "$ref": "pick.carry_rotation"
+        },
+        "bar_top_z": {
+          "$ref": "locate.bar_top_z"
+        }
+      }
+    },
+    "place": {
+      "type": "subgraph",
+      "ref": "place_sg",
+      "inputs": {
+        "place_pose": {
+          "$ref": "pick.place_pose"
+        },
+        "place_rotation_flipped": {
+          "$ref": "pick.grasp_rotation_flipped"
+        }
+      }
+    },
+    "done": {
+      "type": "end",
+      "status": "success"
+    },
+    "abort": {
+      "type": "end",
+      "status": "failure",
+      "recovery": [
+        {
+          "tool": "robot.open_gripper",
+          "inputs": {
+            "settle_steps": 40,
+            "arm_id": 0
+          }
+        },
+        {
+          "tool": "robot.open_gripper",
+          "inputs": {
+            "settle_steps": 40,
+            "arm_id": 1
+          }
+        },
+        {
+          "tool": "robot.go_home",
+          "inputs": {
+            "arm_id": 1
+          }
+        },
+        {
+          "tool": "robot.go_home",
+          "inputs": {
+            "arm_id": 0
+          }
+        }
+      ]
+    },
+    "steady": {
+      "type": "subgraph",
+      "ref": "steady_sg",
+      "inputs": {
+        "bar_axis": {
+          "$ref": "locate.bar_axis"
+        },
+        "bar_top_z": {
+          "$ref": "locate.bar_top_z"
+        },
+        "bar_end_low": {
+          "$ref": "locate.bar_end_low"
+        },
+        "bar_end_high": {
+          "$ref": "locate.bar_end_high"
+        },
+        "wipe_p0": {
+          "$ref": "locate.wipe_p0"
+        },
+        "wipe_p1": {
+          "$ref": "locate.wipe_p1"
+        }
+      }
+    },
+    "release": {
+      "type": "subgraph",
+      "ref": "release_sg",
+      "inputs": {
+        "holding": {
+          "$ref": "steady.holding"
+        },
+        "approach_dir": {
+          "$ref": "steady.approach_dir"
+        }
+      }
+    },
+    "locate": {
+      "type": "subgraph",
+      "ref": "locate_sg"
+    },
+    "fork": {
+      "type": "subgraph",
+      "ref": "fork_sg"
+    },
+    "pick": {
+      "type": "subgraph",
+      "ref": "pick_sg",
+      "inputs": {
+        "bar_axis": {
+          "$ref": "locate.bar_axis"
+        },
+        "bar_top_z": {
+          "$ref": "locate.bar_top_z"
+        },
+        "wipe_p0": {
+          "$ref": "locate.wipe_p0"
+        },
+        "wipe_p1": {
+          "$ref": "locate.wipe_p1"
+        }
+      }
+    },
+    "join": {
+      "type": "subgraph",
+      "ref": "join_sg"
+    },
+    "unhand": {
+      "type": "subgraph",
+      "ref": "unhand_sg"
+    },
+    "finish": {
+      "type": "subgraph",
+      "ref": "finish_sg"
+    }
+  },
+  "edges": [
+    [
+      "START",
+      "locate"
+    ],
+    [
+      "fork",
+      "steady"
+    ],
+    [
+      "fork",
+      "pick"
+    ],
+    [
+      "unhand",
+      "release"
+    ],
+    [
+      "unhand",
+      "place"
+    ]
+  ],
+  "conditional_edges": {
+    "locate": {
+      "router_field": "exit",
+      "mapping": {
+        "located": "fork",
+        "not_found": "abort"
+      }
+    },
+    "steady": {
+      "router_field": "exit",
+      "mapping": {
+        "holding": "join",
+        "skipped": "join",
+        "steady_failed": "abort"
+      }
+    },
+    "pick": {
+      "router_field": "exit",
+      "mapping": {
+        "holding": "join",
+        "dropped": "abort",
+        "pick_failed": "abort"
+      }
+    },
+    "join": {
+      "router_field": "exit",
+      "mapping": {
+        "joined": "wipe"
+      }
+    },
+    "wipe": {
+      "router_field": "exit",
+      "mapping": {
+        "wiped": "unhand",
+        "wipe_failed": "unhand"
+      }
+    },
+    "release": {
+      "router_field": "exit",
+      "mapping": {
+        "released": "finish",
+        "release_failed": "abort"
+      }
+    },
+    "place": {
+      "router_field": "exit",
+      "mapping": {
+        "replaced": "finish",
+        "place_failed": "abort"
+      }
+    },
+    "finish": {
+      "router_field": "exit",
+      "mapping": {
+        "finished": "done"
+      }
+    }
+  },
+  "subgraphs": {
+    "wipe_sg": {
+      "skill": "generated",
+      "inputs": {
+        "wipe_a": "Pose",
+        "wipe_b": "Pose",
+        "grip_width": "float",
+        "carry_rotation": "Quaternion",
+        "bar_top_z": "float"
+      },
+      "outputs": {
+        "strokes": {
+          "$ref": "strokes.strokes"
+        }
+      },
+      "nodes": {
+        "transit": {
+          "type": "script",
+          "script": "scripts/wipe/transit_to_bar.py",
+          "inputs": {
+            "wipe_a": {
+              "$ref": "in.wipe_a"
+            },
+            "wipe_b": {
+              "$ref": "in.wipe_b"
+            },
+            "carry_rotation": {
+              "$ref": "in.carry_rotation"
+            },
+            "arm_id": 0,
+            "bar_top_z": {
+              "$ref": "in.bar_top_z"
+            },
+            "enter_end": "-y",
+            "tilts_deg": [
+              0.0
+            ],
+            "jaws": "along",
+            "lean_in_hand": true
+          }
+        },
+        "strokes": {
+          "type": "script",
+          "script": "scripts/wipe/wipe_strokes.py",
+          "inputs": {
+            "wipe_a": {
+              "$ref": "transit.wipe_a"
+            },
+            "wipe_b": {
+              "$ref": "transit.wipe_b"
+            },
+            "wipe_rotation": {
+              "$ref": "transit.wipe_rotation"
+            },
+            "grip_width": {
+              "$ref": "in.grip_width"
+            },
+            "arm_id": 0,
+            "passes": 1,
+            "squeeze_m": 0.016,
+            "press_dir": {
+              "$ref": "transit.press_dir"
+            },
+            "crown_z": {
+              "$ref": "transit.crown_z"
+            },
+            "tube_radius_m": {
+              "$ref": "transit.tube_radius_m"
+            },
+            "face_in_hand": {
+              "$ref": "transit.face_in_hand"
+            }
+          }
+        },
+        "wiped": {
+          "type": "noop"
+        }
+      },
+      "edges": [
+        [
+          "START",
+          "transit"
+        ],
+        [
+          "transit",
+          "strokes"
+        ],
+        [
+          "strokes",
+          "wiped"
+        ],
+        [
+          "wiped",
+          "END"
+        ]
+      ],
+      "conditional_edges": {},
+      "exit": {
+        "router_field": null,
+        "success_values": [
+          "wiped"
+        ]
+      },
+      "on_error": "wipe_failed"
+    },
+    "place_sg": {
+      "skill": "generated",
+      "inputs": {
+        "place_pose": "Pose",
+        "place_rotation_flipped": "Quaternion"
+      },
+      "outputs": {
+        "released": {
+          "$ref": "put.released"
+        }
+      },
+      "nodes": {
+        "put": {
+          "type": "script",
+          "script": "scripts/place/return_sponge.py",
+          "inputs": {
+            "place_pose": {
+              "$ref": "in.place_pose"
+            },
+            "arm_id": 0,
+            "place_rotation_flipped": {
+              "$ref": "in.place_rotation_flipped"
+            }
+          }
+        },
+        "home": {
+          "type": "tool",
+          "tool": "robot.go_home",
+          "inputs": {
+            "arm_id": 0
+          }
+        },
+        "replaced": {
+          "type": "noop"
+        }
+      },
+      "edges": [
+        [
+          "START",
+          "put"
+        ],
+        [
+          "put",
+          "home"
+        ],
+        [
+          "home",
+          "replaced"
+        ],
+        [
+          "replaced",
+          "END"
+        ]
+      ],
+      "conditional_edges": {},
+      "exit": {
+        "router_field": null,
+        "success_values": [
+          "replaced"
+        ]
+      },
+      "on_error": "place_failed"
+    },
+    "steady_sg": {
+      "skill": "generated",
+      "inputs": {
+        "bar_axis": "Vec3",
+        "bar_top_z": "float",
+        "bar_end_low": "Vec3",
+        "bar_end_high": "Vec3",
+        "wipe_p0": "Vec3",
+        "wipe_p1": "Vec3"
+      },
+      "outputs": {
+        "holding": {
+          "$ref": "hold.holding"
+        },
+        "hold_pose": {
+          "$ref": "hold.hold_pose"
+        },
+        "approach_dir": {
+          "$ref": "hold.approach_dir"
+        }
+      },
+      "nodes": {
+        "hold": {
+          "type": "script",
+          "script": "scripts/steady/hold_bar.py",
+          "inputs": {
+            "bar_axis": {
+              "$ref": "in.bar_axis"
+            },
+            "bar_top_z": {
+              "$ref": "in.bar_top_z"
+            },
+            "bar_end_low": {
+              "$ref": "in.bar_end_low"
+            },
+            "bar_end_high": {
+              "$ref": "in.bar_end_high"
+            },
+            "wipe_p0": {
+              "$ref": "in.wipe_p0"
+            },
+            "wipe_p1": {
+              "$ref": "in.wipe_p1"
+            },
+            "arm_id": 1,
+            "tube_diameter_m": 0.025,
+            "squeeze_m": 0.005,
+            "side": "left",
+            "grasp": "side",
+            "pad_center_m": 0.012,
+            "reach_bias_m": 0.01,
+            "housing_away_from_stripe": true
+          }
+        },
+        "holding": {
+          "type": "noop"
+        },
+        "skipped": {
+          "type": "noop"
+        }
+      },
+      "edges": [
+        [
+          "START",
+          "hold"
+        ],
+        [
+          "holding",
+          "END"
+        ],
+        [
+          "skipped",
+          "END"
+        ]
+      ],
+      "conditional_edges": {
+        "hold": {
+          "router_field": "route",
+          "mapping": {
+            "holding": "holding",
+            "skipped": "skipped"
+          }
+        }
+      },
+      "exit": {
+        "router_field": null,
+        "success_values": [
+          "holding",
+          "skipped"
+        ]
+      },
+      "on_error": "steady_failed"
+    },
+    "release_sg": {
+      "skill": "generated",
+      "inputs": {
+        "holding": "bool",
+        "approach_dir": "Vec3"
+      },
+      "outputs": {
+        "released": {
+          "$ref": "letgo.released"
+        }
+      },
+      "nodes": {
+        "letgo": {
+          "type": "script",
+          "script": "scripts/steady/release_bar.py",
+          "inputs": {
+            "holding": {
+              "$ref": "in.holding"
+            },
+            "arm_id": 1,
+            "approach_dir": {
+              "$ref": "in.approach_dir"
+            }
+          }
+        },
+        "released": {
+          "type": "noop"
+        }
+      },
+      "edges": [
+        [
+          "START",
+          "letgo"
+        ],
+        [
+          "letgo",
+          "released"
+        ],
+        [
+          "released",
+          "END"
+        ]
+      ],
+      "conditional_edges": {},
+      "exit": {
+        "router_field": null,
+        "success_values": [
+          "released"
+        ]
+      },
+      "on_error": "release_failed"
+    },
+    "locate_sg": {
+      "skill": "generated",
+      "inputs": {},
+      "outputs": {
+        "bar_axis": {
+          "$ref": "bar.bar_axis"
+        },
+        "bar_top_z": {
+          "$ref": "bar.bar_top_z"
+        },
+        "bar_end_low": {
+          "$ref": "bar.bar_end_low"
+        },
+        "bar_end_high": {
+          "$ref": "bar.bar_end_high"
+        },
+        "wipe_p0": {
+          "$ref": "bar.wipe_p0"
+        },
+        "wipe_p1": {
+          "$ref": "bar.wipe_p1"
+        }
+      },
+      "nodes": {
+        "stow_support": {
+          "type": "tool",
+          "tool": "robot.go_home",
+          "inputs": {
+            "arm_id": 1
+          }
+        },
+        "observe": {
+          "type": "tool",
+          "tool": "robot.get_observation",
+          "inputs": {}
+        },
+        "bar": {
+          "type": "script",
+          "script": "scripts/perceive/locate_bar.py",
+          "inputs": {
+            "cameras": {
+              "$ref": "observe.cameras"
+            },
+            "reserve_end": "left",
+            "reserve_m": 0.09,
+            "camera_name": "overhead",
+            "find_stripe": false,
+            "wipe_fraction": 0.9
+          }
+        },
+        "located": {
+          "type": "noop"
+        }
+      },
+      "edges": [
+        [
+          "START",
+          "stow_support"
+        ],
+        [
+          "stow_support",
+          "observe"
+        ],
+        [
+          "observe",
+          "bar"
+        ],
+        [
+          "bar",
+          "located"
+        ],
+        [
+          "located",
+          "END"
+        ]
+      ],
+      "conditional_edges": {},
+      "exit": {
+        "router_field": null,
+        "success_values": [
+          "located"
+        ]
+      },
+      "on_error": "not_found"
+    },
+    "pick_sg": {
+      "skill": "generated",
+      "inputs": {
+        "bar_axis": "Vec3",
+        "bar_top_z": "float",
+        "wipe_p0": "Vec3",
+        "wipe_p1": "Vec3"
+      },
+      "outputs": {
+        "grasp_pose": {
+          "$ref": "plan.grasp_pose"
+        },
+        "grasp_rotation_flipped": {
+          "$ref": "plan.grasp_rotation_flipped"
+        },
+        "place_pose": {
+          "$ref": "plan.place_pose"
+        },
+        "wipe_a": {
+          "$ref": "plan.wipe_a"
+        },
+        "wipe_b": {
+          "$ref": "plan.wipe_b"
+        },
+        "grip_width": {
+          "$ref": "plan.grip_width"
+        },
+        "carry_rotation": {
+          "$ref": "close.carry_rotation"
+        }
+      },
+      "nodes": {
+        "look": {
+          "type": "script",
+          "script": "scripts/perceive/look_from_above.py",
+          "inputs": {
+            "look_at": {
+              "x": 0.6,
+              "y": -0.3
+            },
+            "arm_id": 0,
+            "camera_name": "right_wrist",
+            "target_query": "white sponge",
+            "seed_camera": "overhead"
+          }
+        },
+        "observe": {
+          "type": "tool",
+          "tool": "robot.get_observation",
+          "inputs": {}
+        },
+        "plan": {
+          "type": "script",
+          "script": "scripts/perceive/plan_pick_and_wipe.py",
+          "inputs": {
+            "cameras": {
+              "$ref": "observe.cameras"
+            },
+            "bar_axis": {
+              "$ref": "in.bar_axis"
+            },
+            "bar_top_z": {
+              "$ref": "in.bar_top_z"
+            },
+            "wipe_p0": {
+              "$ref": "in.wipe_p0"
+            },
+            "wipe_p1": {
+              "$ref": "in.wipe_p1"
+            },
+            "arm_id": 0,
+            "grip_depth_m": 0.022,
+            "press_m": 0.03,
+            "camera_name": "right_wrist",
+            "max_depth_fraction": 0.75,
+            "reach_bias_m": 0.008,
+            "jaws_on_bar": "along",
+            "approach_tilt_deg": 15.0,
+            "pad_half_width_m": 0.0
+          }
+        },
+        "open": {
+          "type": "tool",
+          "tool": "robot.open_gripper",
+          "inputs": {
+            "settle_steps": 30,
+            "arm_id": 0
+          }
+        },
+        "approach": {
+          "type": "script",
+          "script": "scripts/grasp/approach_grasp.py",
+          "inputs": {
+            "grasp_pose": {
+              "$ref": "plan.grasp_pose"
+            },
+            "grasp_rotation_flipped": {
+              "$ref": "plan.grasp_rotation_flipped"
+            },
+            "approach_dir": {
+              "$ref": "plan.approach_dir"
+            },
+            "arm_id": 0
+          }
+        },
+        "close": {
+          "type": "script",
+          "script": "scripts/grasp/close_and_lift.py",
+          "inputs": {
+            "grip_width": {
+              "$ref": "plan.grip_width"
+            },
+            "arm_id": 0,
+            "squeeze_m": 0.016,
+            "lift_m": 0.12
+          }
+        },
+        "lift_and_look": {
+          "type": "script",
+          "script": "scripts/verify/verify_grasp.py",
+          "inputs": {
+            "object_description": "white sponge",
+            "marker_description": "sponge",
+            "pick_pose": {
+              "$ref": "plan.place_pose"
+            },
+            "lift_m": 0.02,
+            "min_above_table_m": 0.05,
+            "arm_id": 0,
+            "wrist_camera_keyword": "wrist"
+          }
+        },
+        "holding": {
+          "type": "noop"
+        },
+        "dropped": {
+          "type": "noop"
+        }
+      },
+      "edges": [
+        [
+          "START",
+          "look"
+        ],
+        [
+          "look",
+          "observe"
+        ],
+        [
+          "observe",
+          "plan"
+        ],
+        [
+          "plan",
+          "open"
+        ],
+        [
+          "open",
+          "approach"
+        ],
+        [
+          "approach",
+          "close"
+        ],
+        [
+          "close",
+          "lift_and_look"
+        ],
+        [
+          "holding",
+          "END"
+        ],
+        [
+          "dropped",
+          "END"
+        ]
+      ],
+      "conditional_edges": {
+        "lift_and_look": {
+          "router_field": "route",
+          "mapping": {
+            "verified": "holding",
+            "not_held": "dropped"
+          }
+        }
+      },
+      "exit": {
+        "router_field": null,
+        "success_values": [
+          "holding",
+          "dropped"
+        ]
+      },
+      "on_error": "pick_failed"
+    },
+    "fork_sg": {
+      "skill": "generated",
+      "inputs": {},
+      "outputs": {},
+      "nodes": {
+        "forked": {
+          "type": "noop"
+        }
+      },
+      "edges": [
+        [
+          "START",
+          "forked"
+        ],
+        [
+          "forked",
+          "END"
+        ]
+      ],
+      "conditional_edges": {},
+      "exit": {
+        "router_field": null,
+        "success_values": [
+          "forked"
+        ]
+      },
+      "on_error": "forked_failed"
+    },
+    "join_sg": {
+      "skill": "generated",
+      "inputs": {},
+      "outputs": {},
+      "nodes": {
+        "joined": {
+          "type": "noop"
+        }
+      },
+      "edges": [
+        [
+          "START",
+          "joined"
+        ],
+        [
+          "joined",
+          "END"
+        ]
+      ],
+      "conditional_edges": {},
+      "exit": {
+        "router_field": null,
+        "success_values": [
+          "joined"
+        ]
+      },
+      "on_error": "joined_failed"
+    },
+    "unhand_sg": {
+      "skill": "generated",
+      "inputs": {},
+      "outputs": {},
+      "nodes": {
+        "split": {
+          "type": "noop"
+        }
+      },
+      "edges": [
+        [
+          "START",
+          "split"
+        ],
+        [
+          "split",
+          "END"
+        ]
+      ],
+      "conditional_edges": {},
+      "exit": {
+        "router_field": null,
+        "success_values": [
+          "split"
+        ]
+      },
+      "on_error": "split_failed"
+    },
+    "finish_sg": {
+      "skill": "generated",
+      "inputs": {},
+      "outputs": {},
+      "nodes": {
+        "finished": {
+          "type": "noop"
+        }
+      },
+      "edges": [
+        [
+          "START",
+          "finished"
+        ],
+        [
+          "finished",
+          "END"
+        ]
+      ],
+      "conditional_edges": {},
+      "exit": {
+        "router_field": null,
+        "success_values": [
+          "finished"
+        ]
+      },
+      "on_error": "finished_failed"
+    }
+  }
+}

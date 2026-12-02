@@ -1,0 +1,218 @@
+diff --git a/robosimstudio_gap/connector.py b/robosimstudio_gap/connector.py
+index 6006e90b..94379bf1 100644
+--- a/robosimstudio_gap/connector.py
++++ b/robosimstudio_gap/connector.py
+@@ -365,6 +365,47 @@ class _ProprioceptiveFeedback:
+         return None if joints is None else list(np.asarray(joints[: self._arm_dof], dtype=np.float64))
+ 
+ 
++def build_ik_backend(env: Env, bus: Any, ik_backend: str = "") -> Any:
++    """The ``robot.*`` tools' solver for *ik_backend*, as :func:`make_connector` chooses it.
++
++    Its own function so a caller that supplies the connector's ``ik`` (a real
++    rig building a settle-aware servo around it) chooses exactly as the sim
++    connector does, rather than a second copy of this logic.
++    """
++    ik = None
++    if ik_backend in ("", "auto"):
++        # The robot decides. Whether a hand's wrist roll can be closed exactly
++        # is a property of where its tool centre sits, not of the run -- see
++        # ``EmbodimentSpec.honour_roll``, which defaults to off.
++        ik = IKBackendNewton(env, bus, honour_roll=_declares_roll(env))
++    else:
++        entry = IK_BACKENDS.get(ik_backend) or ((ik_backend, {}) if "." in ik_backend else None)
++        if entry is None:
++            raise ValueError(
++                f"unknown ik_backend {ik_backend!r}: neither a registered alias "
++                f"({['auto', *IK_BACKENDS]}) nor a dotted path"
++            )
++        path, kwargs = entry
++        try:
++            ik = _resolve(path)(env, bus, **kwargs)
++        except NotImplementedError as exc:
++            # **"This backend cannot serve this robot"**, which every solver slot
++            # now spells one way -- PyRoKi raises it directly and
++            # ``MotionUnavailable`` derives from it. PyRoKi is scoped to the
++            # 7-DOF Panda, and now that an embodiment is a choice rather than a
++            # property of the task, asking for it on a 6-DOF arm is a routine
++            # mistake rather than a broken install, so it names the arm and falls
++            # back instead of ending the run.
++            #
++            # The fallback keeps the robot's own roll declaration, because the
++            # caller asked for a full-orientation solver: dropping to a
++            # roll-free one when this robot has a roll-honouring path would
++            # answer a request for *more* orientation with less.
++            print(f"[gap] {exc}; using IKBackendNewton instead")
++            ik = IKBackendNewton(env, bus, honour_roll=_declares_roll(env))
++    return ik
++
++
+ def make_connector(
+     env: Env,
+     *,
+@@ -486,38 +527,8 @@ def make_connector(
+     # widening the hook's signature would touch every suite registrar to serve
+     # one of them.
+     bus.facade = facade
+-    if ik is not None:
+-        pass
+-    elif ik_backend in ("", "auto"):
+-        # The robot decides. Whether a hand's wrist roll can be closed exactly
+-        # is a property of where its tool centre sits, not of the run -- see
+-        # ``EmbodimentSpec.honour_roll``, which defaults to off.
+-        ik = IKBackendNewton(env, bus, honour_roll=_declares_roll(env))
+-    else:
+-        entry = IK_BACKENDS.get(ik_backend) or ((ik_backend, {}) if "." in ik_backend else None)
+-        if entry is None:
+-            raise ValueError(
+-                f"unknown ik_backend {ik_backend!r}: neither a registered alias "
+-                f"({['auto', *IK_BACKENDS]}) nor a dotted path"
+-            )
+-        path, kwargs = entry
+-        try:
+-            ik = _resolve(path)(env, bus, **kwargs)
+-        except NotImplementedError as exc:
+-            # **"This backend cannot serve this robot"**, which every solver slot
+-            # now spells one way -- PyRoKi raises it directly and
+-            # ``MotionUnavailable`` derives from it. PyRoKi is scoped to the
+-            # 7-DOF Panda, and now that an embodiment is a choice rather than a
+-            # property of the task, asking for it on a 6-DOF arm is a routine
+-            # mistake rather than a broken install, so it names the arm and falls
+-            # back instead of ending the run.
+-            #
+-            # The fallback keeps the robot's own roll declaration, because the
+-            # caller asked for a full-orientation solver: dropping to a
+-            # roll-free one when this robot has a roll-honouring path would
+-            # answer a request for *more* orientation with less.
+-            print(f"[gap] {exc}; using IKBackendNewton instead")
+-            ik = IKBackendNewton(env, bus, honour_roll=_declares_roll(env))
++    if ik is None:
++        ik = build_ik_backend(env, bus, ik_backend)
+ 
+     planner_path = MOTION_PLANNERS.get(motion) or (motion if "." in motion else "")
+     if not planner_path and motion not in (*SERVO_MODES, "plan"):
+diff --git a/robosimstudio_gap/motion_tools.py b/robosimstudio_gap/motion_tools.py
+index ecec42a0..8ab28311 100644
+--- a/robosimstudio_gap/motion_tools.py
++++ b/robosimstudio_gap/motion_tools.py
+@@ -41,6 +41,7 @@ from __future__ import annotations
+ 
+ import inspect
+ import logging
++import threading
+ from typing import Any
+ 
+ logger = logging.getLogger(__name__)
+@@ -97,6 +98,16 @@ class MotionTools:
+ 
+     def __init__(self, backend: Any) -> None:
+         self.backend = backend
++        # One backend serves every arm, and plan_linear reports through its
++        # attributes (`last_refusal`, `last_position_error`), not its return
++        # value. A graph that forks the arms plans from two threads, so the
++        # other arm's plan_linear could reset those between this call's plan
++        # and its read. Seen on the real bench (studio13, 2026-10-23): the left
++        # arm's hold planned while the right arm's descent onto the sponge
++        # did, the descent came back `planned: true, position_error_m: None`,
++        # and approach_grasp.py died on float(None) -- or, a few ms the other
++        # way, would have gated the right arm on the left arm's error.
++        self._plan_lock = threading.Lock()
+ 
+     @staticmethod
+     def _contact_kwargs(
+@@ -263,13 +274,16 @@ class MotionTools:
+         }
+         for key, component in zip(("x", "y", "z"), direction, strict=True):
+             end["position"][key] = float(end["position"][key]) + distance * component
+-        plan = self.backend.plan_linear(
+-            start,
+-            end,
+-            arm_id=int(arm_id),
+-            num_waypoints=int(num_waypoints),
+-            hold_rotation=True,
+-        )
++        # Under `_plan_lock` too: this call resets the backend's last_* for
++        # whichever plan_linear on the other arm is about to read them.
++        with self._plan_lock:
++            plan = self.backend.plan_linear(
++                start,
++                end,
++                arm_id=int(arm_id),
++                num_waypoints=int(num_waypoints),
++                hold_rotation=True,
++            )
+         result = _result(plan, "support-disengagement trajectory was unreachable")
+         result["target_pose"] = end
+         result["distance"] = distance
+@@ -460,23 +474,26 @@ class MotionTools:
+             # attachment, and every heading failed -- 0/4 on trials the same
+             # graph passes 4/4 with the seed honoured.
+             kwargs["seed_joints"] = [float(v) for v in seed_joints]
+-        plan = self.backend.plan_linear(start or self._here(int(arm_id)), end, **kwargs)
+-        # The backend knows which waypoint missed, by how much, and whether it
+-        # was position or the held rotation that could not be met. A caller
+-        # given only the generic sentence has to guess between an unreachable
+-        # target, an impossible line to a reachable one, and a wrist held by
+-        # `orientation="lock"` -- three different fixes. Backends that do not
+-        # report keep the generic reason.
+-        result = _result(
+-            plan,
+-            getattr(self.backend, "last_refusal", "")
+-            or "no linear plan holds this move's constraint",
+-        )
+-        # How far the plan actually lands from the pose asked for. `planned` is
+-        # a gate at `tolerance`, which defaults to 30 mm -- wider than many of
+-        # the things this robot picks up -- so passing the gate and reaching
+-        # the object are different questions, and only this answers the second.
+-        result["position_error_m"] = getattr(self.backend, "last_position_error", None)
++        # The plan and the two attributes read after it are one transaction:
++        # see `_plan_lock`.
++        with self._plan_lock:
++            plan = self.backend.plan_linear(start or self._here(int(arm_id)), end, **kwargs)
++            # The backend knows which waypoint missed, by how much, and whether it
++            # was position or the held rotation that could not be met. A caller
++            # given only the generic sentence has to guess between an unreachable
++            # target, an impossible line to a reachable one, and a wrist held by
++            # `orientation="lock"` -- three different fixes. Backends that do not
++            # report keep the generic reason.
++            result = _result(
++                plan,
++                getattr(self.backend, "last_refusal", "")
++                or "no linear plan holds this move's constraint",
++            )
++            # How far the plan actually lands from the pose asked for. `planned` is
++            # a gate at `tolerance`, which defaults to 30 mm -- wider than many of
++            # the things this robot picks up -- so passing the gate and reaching
++            # the object are different questions, and only this answers the second.
++            result["position_error_m"] = getattr(self.backend, "last_position_error", None)
+         return result
+ 
+     @staticmethod
+diff --git a/uv.lock b/uv.lock
+index befbec4b..b64c092e 100644
+--- a/uv.lock
++++ b/uv.lock
+@@ -6654,6 +6654,9 @@ bench = [
+     { name = "msgpack" },
+     { name = "msgpack-numpy" },
+     { name = "pydantic" },
++    { name = "scikit-image", version = "0.25.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
++    { name = "scikit-image", version = "0.26.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
++    { name = "transformers" },
+ ]
+ curobo = [
+     { name = "nvidia-curobo", extra = ["cu12"] },
+@@ -6751,11 +6754,13 @@ requires-dist = [
+     { name = "pyroki", marker = "extra == 'pyroki'", git = "https://github.com/chungmin99/pyroki.git?rev=95afccc22658c461ab1042a048ae4e9c24bc2a47" },
+     { name = "pyuipc", marker = "platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'genesis'", specifier = ">=0.0.26" },
+     { name = "ruff", marker = "extra == 'dev'" },
++    { name = "scikit-image", marker = "extra == 'bench'" },
+     { name = "scikit-image", marker = "extra == 'gap'" },
+     { name = "scipy", specifier = ">=1.11.0" },
+     { name = "superdex-physics", marker = "python_full_version == '3.12.*' and extra == 'superdex'", specifier = "==1.0.*" },
+     { name = "torch", marker = "extra == 'genesis'" },
+     { name = "torch", marker = "extra == 'lerobot'" },
++    { name = "transformers", marker = "extra == 'bench'", specifier = ">=5.0" },
+     { name = "transformers", marker = "extra == 'gap'", specifier = ">=5.0" },
+     { name = "trimesh", marker = "extra == 'genesis'", specifier = "<5" },
+     { name = "trimesh", marker = "extra == 'visual'" },

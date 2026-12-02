@@ -1,0 +1,1008 @@
+{
+  "version": 3,
+  "meta": {
+    "name": "cutlery-sort-forks-right-spoons-left",
+    "description": "Forks into the black tray's compartment RIGHT of the divider, spoons into the one LEFT of it -- right/left as the robot sees it, looking out from the bases (+x), so right = -y, the right arm's side, where the forks start. setup opens and homes both arms and checks the overhead ZED sees a tray and a divider (a ruler laid along it). Then each arm runs its own loop, one arm at a time so they never meet over the tray: the RIGHT arm (0) takes the forks -- survey (overhead) picks the fork with most room round its handle, the right wrist D405 looks down at it, the grasp is planned from that view (jaws across the handle near the balance point, pad tips on the mat, fingers leaned 25 deg outward about the jaw line (straight down, neither arm can hold its hand over its compartment), pre-opened only 30 mm past the handle), approach / close / lift / verify are the sponge pick's scripts, place keeps that lean (the piece stays level), turns it along the divider over its slot and lets go 15 mm above the rim/divider, home; repeat until no fork is left outside the tray. The LEFT arm (1) does the same for the spoons, planning from the overhead (it has no wrist camera) on the mat height the right wrist measured. A dropped piece or a failed pass re-surveys; each arm gives up after 9 tries. finish audits the tray. Run with --max-steps 60000 (one piece is ~45 s at the bench's speed caps)."
+  },
+  "requires": {
+    "tools": [
+      "sam3.segment_text",
+      "geometry.mask_to_world_points"
+    ]
+  },
+  "nodes": {
+    "setup": {
+      "type": "subgraph",
+      "ref": "setup_sg"
+    },
+    "forks": {
+      "type": "subgraph",
+      "ref": "forks_sg"
+    },
+    "recover_right": {
+      "type": "subgraph",
+      "ref": "recover_right_sg"
+    },
+    "spoons": {
+      "type": "subgraph",
+      "ref": "spoons_sg"
+    },
+    "recover_left": {
+      "type": "subgraph",
+      "ref": "recover_left_sg"
+    },
+    "finish": {
+      "type": "subgraph",
+      "ref": "finish_sg"
+    },
+    "done": {
+      "type": "end",
+      "status": "success"
+    },
+    "incomplete": {
+      "type": "end",
+      "status": "failure",
+      "recovery": [
+        {
+          "tool": "robot.go_home",
+          "inputs": {
+            "arm_id": 0
+          }
+        },
+        {
+          "tool": "robot.go_home",
+          "inputs": {
+            "arm_id": 1
+          }
+        }
+      ]
+    },
+    "abort": {
+      "type": "end",
+      "status": "failure",
+      "recovery": [
+        {
+          "tool": "robot.open_gripper",
+          "inputs": {
+            "settle_steps": 40,
+            "arm_id": 0
+          }
+        },
+        {
+          "tool": "robot.open_gripper",
+          "inputs": {
+            "settle_steps": 40,
+            "arm_id": 1
+          }
+        },
+        {
+          "tool": "robot.go_home",
+          "inputs": {
+            "arm_id": 0
+          }
+        },
+        {
+          "tool": "robot.go_home",
+          "inputs": {
+            "arm_id": 1
+          }
+        }
+      ]
+    }
+  },
+  "edges": [
+    [
+      "START",
+      "setup"
+    ]
+  ],
+  "conditional_edges": {
+    "setup": {
+      "router_field": "exit",
+      "mapping": {
+        "ready": "forks",
+        "no_tray": "abort",
+        "setup_failed": "abort"
+      }
+    },
+    "forks": {
+      "router_field": "exit",
+      "mapping": {
+        "placed": "forks",
+        "dropped": "forks",
+        "none_left": "spoons",
+        "gave_up": "spoons",
+        "failed": "recover_right"
+      }
+    },
+    "recover_right": {
+      "router_field": "exit",
+      "mapping": {
+        "recovered": "forks",
+        "recover_failed": "abort"
+      }
+    },
+    "spoons": {
+      "router_field": "exit",
+      "mapping": {
+        "placed": "spoons",
+        "dropped": "spoons",
+        "none_left": "finish",
+        "gave_up": "finish",
+        "failed": "recover_left"
+      }
+    },
+    "recover_left": {
+      "router_field": "exit",
+      "mapping": {
+        "recovered": "spoons",
+        "recover_failed": "abort"
+      }
+    },
+    "finish": {
+      "router_field": "exit",
+      "mapping": {
+        "sorted": "done",
+        "leftovers": "incomplete",
+        "finish_failed": "incomplete"
+      }
+    }
+  },
+  "subgraphs": {
+    "setup_sg": {
+      "skill": "generated",
+      "inputs": {},
+      "outputs": {
+        "fork_tries": {
+          "$ref": "scene.tries"
+        },
+        "spoon_tries": {
+          "$ref": "scene.tries"
+        },
+        "mat_z": {
+          "$ref": "scene.mat_z"
+        }
+      },
+      "nodes": {
+        "open_right": {
+          "type": "tool",
+          "tool": "robot.open_gripper",
+          "inputs": {
+            "settle_steps": 30,
+            "arm_id": 0
+          }
+        },
+        "open_left": {
+          "type": "tool",
+          "tool": "robot.open_gripper",
+          "inputs": {
+            "settle_steps": 30,
+            "arm_id": 1
+          }
+        },
+        "home_right": {
+          "type": "tool",
+          "tool": "robot.go_home",
+          "inputs": {
+            "arm_id": 0
+          }
+        },
+        "home_left": {
+          "type": "tool",
+          "tool": "robot.go_home",
+          "inputs": {
+            "arm_id": 1
+          }
+        },
+        "observe": {
+          "type": "tool",
+          "tool": "robot.get_observation",
+          "inputs": {}
+        },
+        "scene": {
+          "type": "script",
+          "script": "scripts/perceive/survey_table.py",
+          "inputs": {
+            "cameras": {
+              "$ref": "observe.cameras"
+            },
+            "mode": "scene",
+            "surface_z_m": 0.7618
+          }
+        },
+        "ready": {
+          "type": "noop"
+        },
+        "no_tray": {
+          "type": "noop"
+        }
+      },
+      "edges": [
+        [
+          "START",
+          "open_right"
+        ],
+        [
+          "open_right",
+          "open_left"
+        ],
+        [
+          "open_left",
+          "home_right"
+        ],
+        [
+          "home_right",
+          "home_left"
+        ],
+        [
+          "home_left",
+          "observe"
+        ],
+        [
+          "observe",
+          "scene"
+        ],
+        [
+          "ready",
+          "END"
+        ],
+        [
+          "no_tray",
+          "END"
+        ]
+      ],
+      "conditional_edges": {
+        "scene": {
+          "router_field": "route",
+          "mapping": {
+            "ready": "ready",
+            "no_tray": "no_tray"
+          }
+        }
+      },
+      "exit": {
+        "router_field": null,
+        "success_values": [
+          "ready",
+          "no_tray"
+        ]
+      },
+      "on_error": "setup_failed"
+    },
+    "forks_sg": {
+      "skill": "generated",
+      "inputs": {
+        "fork_tries": "int"
+      },
+      "outputs": {
+        "fork_tries": {
+          "$ref": "survey.tries"
+        },
+        "mat_z": {
+          "$ref": "plan.mat_z"
+        }
+      },
+      "nodes": {
+        "observe": {
+          "type": "tool",
+          "tool": "robot.get_observation",
+          "inputs": {}
+        },
+        "survey": {
+          "type": "script",
+          "script": "scripts/perceive/survey_table.py",
+          "inputs": {
+            "cameras": {
+              "$ref": "observe.cameras"
+            },
+            "mode": "pick",
+            "target_class": "fork",
+            "side": "right",
+            "arm_id": 0,
+            "tries": {
+              "$ref": "in.fork_tries"
+            },
+            "max_tries": 9,
+            "surface_z_m": 0.7618
+          }
+        },
+        "look": {
+          "type": "script",
+          "script": "scripts/perceive/look_from_above.py",
+          "inputs": {
+            "look_at": {
+              "$ref": "survey.look_at"
+            },
+            "arm_id": 0,
+            "camera_name": "right_wrist",
+            "heights_m": [
+              0.35,
+              0.3,
+              0.4,
+              0.45
+            ],
+            "target_query": ""
+          }
+        },
+        "observe_close": {
+          "type": "tool",
+          "tool": "robot.get_observation",
+          "inputs": {}
+        },
+        "plan": {
+          "type": "script",
+          "script": "scripts/perceive/plan_cutlery_grasp.py",
+          "inputs": {
+            "cameras": {
+              "$ref": "observe_close.cameras"
+            },
+            "target": {
+              "$ref": "survey.target"
+            },
+            "target_class": "fork",
+            "arm_id": 0,
+            "camera_name": "right_wrist",
+            "surface_z_m": 0.7618,
+            "mat_z_hint": 0.0,
+            "tip_clearance_m": 0.003,
+            "reach_bias_m": 0.004,
+            "pre_open_margin_m": 0.03,
+            "approach_tilt_deg": 25.0
+          }
+        },
+        "pre_open": {
+          "type": "tool",
+          "tool": "robot.set_grip",
+          "inputs": {
+            "width_m": {
+              "$ref": "plan.pre_open_width"
+            },
+            "arm_id": 0,
+            "ramp_steps": 24,
+            "settle_steps": 20
+          }
+        },
+        "approach": {
+          "type": "script",
+          "script": "scripts/grasp/approach_grasp.py",
+          "inputs": {
+            "grasp_pose": {
+              "$ref": "plan.grasp_pose"
+            },
+            "grasp_rotation_flipped": {
+              "$ref": "plan.grasp_rotation_flipped"
+            },
+            "approach_dir": {
+              "$ref": "plan.approach_dir"
+            },
+            "arm_id": 0,
+            "hover_m": 0.1
+          }
+        },
+        "close": {
+          "type": "script",
+          "script": "scripts/grasp/close_and_lift.py",
+          "inputs": {
+            "grip_width": {
+              "$ref": "plan.grip_width"
+            },
+            "arm_id": 0,
+            "squeeze_m": 0.012,
+            "lift_m": 0.1,
+            "min_fraction": -1.0
+          }
+        },
+        "verify": {
+          "type": "script",
+          "script": "scripts/verify/verify_grasp.py",
+          "inputs": {
+            "object_description": "fork",
+            "pick_pose": {
+              "$ref": "plan.pick_pose"
+            },
+            "lift_m": 0.02,
+            "min_above_table_m": 0.04,
+            "arm_id": 0,
+            "wrist_camera_keyword": "wrist"
+          }
+        },
+        "place": {
+          "type": "script",
+          "script": "scripts/place/place_in_bin.py",
+          "inputs": {
+            "bin": {
+              "$ref": "survey.bin"
+            },
+            "slot": {
+              "$ref": "survey.slot"
+            },
+            "object_offset": {
+              "$ref": "plan.object_offset"
+            },
+            "grip_width": {
+              "$ref": "plan.grip_width"
+            },
+            "arm_id": 0,
+            "release_clearance_m": 0.015,
+            "release_open_m": 0.025
+          }
+        },
+        "home": {
+          "type": "tool",
+          "tool": "robot.go_home",
+          "inputs": {
+            "arm_id": 0
+          }
+        },
+        "placed": {
+          "type": "noop"
+        },
+        "let_go": {
+          "type": "tool",
+          "tool": "robot.open_gripper",
+          "inputs": {
+            "settle_steps": 30,
+            "arm_id": 0
+          }
+        },
+        "home_empty": {
+          "type": "tool",
+          "tool": "robot.go_home",
+          "inputs": {
+            "arm_id": 0
+          }
+        },
+        "dropped": {
+          "type": "noop"
+        },
+        "none_left": {
+          "type": "noop"
+        },
+        "gave_up": {
+          "type": "noop"
+        }
+      },
+      "edges": [
+        [
+          "START",
+          "observe"
+        ],
+        [
+          "observe",
+          "survey"
+        ],
+        [
+          "look",
+          "observe_close"
+        ],
+        [
+          "observe_close",
+          "plan"
+        ],
+        [
+          "plan",
+          "pre_open"
+        ],
+        [
+          "pre_open",
+          "approach"
+        ],
+        [
+          "approach",
+          "close"
+        ],
+        [
+          "close",
+          "verify"
+        ],
+        [
+          "place",
+          "home"
+        ],
+        [
+          "home",
+          "placed"
+        ],
+        [
+          "placed",
+          "END"
+        ],
+        [
+          "let_go",
+          "home_empty"
+        ],
+        [
+          "home_empty",
+          "dropped"
+        ],
+        [
+          "dropped",
+          "END"
+        ],
+        [
+          "none_left",
+          "END"
+        ],
+        [
+          "gave_up",
+          "END"
+        ]
+      ],
+      "conditional_edges": {
+        "survey": {
+          "router_field": "route",
+          "mapping": {
+            "found": "look",
+            "none_left": "none_left",
+            "give_up": "gave_up"
+          }
+        },
+        "verify": {
+          "router_field": "route",
+          "mapping": {
+            "verified": "place",
+            "not_held": "let_go"
+          }
+        }
+      },
+      "exit": {
+        "router_field": null,
+        "success_values": [
+          "placed",
+          "dropped",
+          "none_left",
+          "gave_up"
+        ]
+      },
+      "on_error": "failed"
+    },
+    "recover_right_sg": {
+      "skill": "generated",
+      "inputs": {},
+      "outputs": {},
+      "nodes": {
+        "open": {
+          "type": "tool",
+          "tool": "robot.open_gripper",
+          "inputs": {
+            "settle_steps": 40,
+            "arm_id": 0
+          }
+        },
+        "home": {
+          "type": "tool",
+          "tool": "robot.go_home",
+          "inputs": {
+            "arm_id": 0
+          }
+        },
+        "recovered": {
+          "type": "noop"
+        }
+      },
+      "edges": [
+        [
+          "START",
+          "open"
+        ],
+        [
+          "open",
+          "home"
+        ],
+        [
+          "home",
+          "recovered"
+        ],
+        [
+          "recovered",
+          "END"
+        ]
+      ],
+      "conditional_edges": {},
+      "exit": {
+        "router_field": null,
+        "success_values": [
+          "recovered"
+        ]
+      },
+      "on_error": "recover_failed"
+    },
+    "spoons_sg": {
+      "skill": "generated",
+      "inputs": {
+        "spoon_tries": "int",
+        "mat_z": "float"
+      },
+      "outputs": {
+        "spoon_tries": {
+          "$ref": "survey.tries"
+        }
+      },
+      "nodes": {
+        "observe": {
+          "type": "tool",
+          "tool": "robot.get_observation",
+          "inputs": {}
+        },
+        "survey": {
+          "type": "script",
+          "script": "scripts/perceive/survey_table.py",
+          "inputs": {
+            "cameras": {
+              "$ref": "observe.cameras"
+            },
+            "mode": "pick",
+            "target_class": "spoon",
+            "side": "left",
+            "arm_id": 1,
+            "tries": {
+              "$ref": "in.spoon_tries"
+            },
+            "max_tries": 9,
+            "surface_z_m": 0.7618
+          }
+        },
+        "plan": {
+          "type": "script",
+          "script": "scripts/perceive/plan_cutlery_grasp.py",
+          "inputs": {
+            "cameras": {
+              "$ref": "observe.cameras"
+            },
+            "target": {
+              "$ref": "survey.target"
+            },
+            "target_class": "spoon",
+            "arm_id": 1,
+            "camera_name": "overhead",
+            "surface_z_m": 0.7618,
+            "mat_z_hint": {
+              "$ref": "in.mat_z"
+            },
+            "tip_clearance_m": 0.003,
+            "reach_bias_m": 0.004,
+            "pre_open_margin_m": 0.03,
+            "approach_tilt_deg": 25.0
+          }
+        },
+        "pre_open": {
+          "type": "tool",
+          "tool": "robot.set_grip",
+          "inputs": {
+            "width_m": {
+              "$ref": "plan.pre_open_width"
+            },
+            "arm_id": 1,
+            "ramp_steps": 24,
+            "settle_steps": 20
+          }
+        },
+        "approach": {
+          "type": "script",
+          "script": "scripts/grasp/approach_grasp.py",
+          "inputs": {
+            "grasp_pose": {
+              "$ref": "plan.grasp_pose"
+            },
+            "grasp_rotation_flipped": {
+              "$ref": "plan.grasp_rotation_flipped"
+            },
+            "approach_dir": {
+              "$ref": "plan.approach_dir"
+            },
+            "arm_id": 1,
+            "hover_m": 0.1
+          }
+        },
+        "close": {
+          "type": "script",
+          "script": "scripts/grasp/close_and_lift.py",
+          "inputs": {
+            "grip_width": {
+              "$ref": "plan.grip_width"
+            },
+            "arm_id": 1,
+            "squeeze_m": 0.012,
+            "lift_m": 0.1,
+            "min_fraction": -1.0
+          }
+        },
+        "verify": {
+          "type": "script",
+          "script": "scripts/verify/verify_grasp.py",
+          "inputs": {
+            "object_description": "spoon",
+            "pick_pose": {
+              "$ref": "plan.pick_pose"
+            },
+            "lift_m": 0.02,
+            "min_above_table_m": 0.04,
+            "arm_id": 1,
+            "wrist_camera_keyword": ""
+          }
+        },
+        "place": {
+          "type": "script",
+          "script": "scripts/place/place_in_bin.py",
+          "inputs": {
+            "bin": {
+              "$ref": "survey.bin"
+            },
+            "slot": {
+              "$ref": "survey.slot"
+            },
+            "object_offset": {
+              "$ref": "plan.object_offset"
+            },
+            "grip_width": {
+              "$ref": "plan.grip_width"
+            },
+            "arm_id": 1,
+            "release_clearance_m": 0.015,
+            "release_open_m": 0.025
+          }
+        },
+        "home": {
+          "type": "tool",
+          "tool": "robot.go_home",
+          "inputs": {
+            "arm_id": 1
+          }
+        },
+        "placed": {
+          "type": "noop"
+        },
+        "let_go": {
+          "type": "tool",
+          "tool": "robot.open_gripper",
+          "inputs": {
+            "settle_steps": 30,
+            "arm_id": 1
+          }
+        },
+        "home_empty": {
+          "type": "tool",
+          "tool": "robot.go_home",
+          "inputs": {
+            "arm_id": 1
+          }
+        },
+        "dropped": {
+          "type": "noop"
+        },
+        "none_left": {
+          "type": "noop"
+        },
+        "gave_up": {
+          "type": "noop"
+        }
+      },
+      "edges": [
+        [
+          "START",
+          "observe"
+        ],
+        [
+          "observe",
+          "survey"
+        ],
+        [
+          "plan",
+          "pre_open"
+        ],
+        [
+          "pre_open",
+          "approach"
+        ],
+        [
+          "approach",
+          "close"
+        ],
+        [
+          "close",
+          "verify"
+        ],
+        [
+          "place",
+          "home"
+        ],
+        [
+          "home",
+          "placed"
+        ],
+        [
+          "placed",
+          "END"
+        ],
+        [
+          "let_go",
+          "home_empty"
+        ],
+        [
+          "home_empty",
+          "dropped"
+        ],
+        [
+          "dropped",
+          "END"
+        ],
+        [
+          "none_left",
+          "END"
+        ],
+        [
+          "gave_up",
+          "END"
+        ]
+      ],
+      "conditional_edges": {
+        "survey": {
+          "router_field": "route",
+          "mapping": {
+            "found": "plan",
+            "none_left": "none_left",
+            "give_up": "gave_up"
+          }
+        },
+        "verify": {
+          "router_field": "route",
+          "mapping": {
+            "verified": "place",
+            "not_held": "let_go"
+          }
+        }
+      },
+      "exit": {
+        "router_field": null,
+        "success_values": [
+          "placed",
+          "dropped",
+          "none_left",
+          "gave_up"
+        ]
+      },
+      "on_error": "failed"
+    },
+    "recover_left_sg": {
+      "skill": "generated",
+      "inputs": {},
+      "outputs": {},
+      "nodes": {
+        "open": {
+          "type": "tool",
+          "tool": "robot.open_gripper",
+          "inputs": {
+            "settle_steps": 40,
+            "arm_id": 1
+          }
+        },
+        "home": {
+          "type": "tool",
+          "tool": "robot.go_home",
+          "inputs": {
+            "arm_id": 1
+          }
+        },
+        "recovered": {
+          "type": "noop"
+        }
+      },
+      "edges": [
+        [
+          "START",
+          "open"
+        ],
+        [
+          "open",
+          "home"
+        ],
+        [
+          "home",
+          "recovered"
+        ],
+        [
+          "recovered",
+          "END"
+        ]
+      ],
+      "conditional_edges": {},
+      "exit": {
+        "router_field": null,
+        "success_values": [
+          "recovered"
+        ]
+      },
+      "on_error": "recover_failed"
+    },
+    "finish_sg": {
+      "skill": "generated",
+      "inputs": {},
+      "outputs": {
+        "summary": {
+          "$ref": "audit.summary"
+        }
+      },
+      "nodes": {
+        "home_right": {
+          "type": "tool",
+          "tool": "robot.go_home",
+          "inputs": {
+            "arm_id": 0
+          }
+        },
+        "home_left": {
+          "type": "tool",
+          "tool": "robot.go_home",
+          "inputs": {
+            "arm_id": 1
+          }
+        },
+        "observe": {
+          "type": "tool",
+          "tool": "robot.get_observation",
+          "inputs": {}
+        },
+        "audit": {
+          "type": "script",
+          "script": "scripts/perceive/survey_table.py",
+          "inputs": {
+            "cameras": {
+              "$ref": "observe.cameras"
+            },
+            "mode": "audit",
+            "surface_z_m": 0.7618
+          }
+        },
+        "sorted": {
+          "type": "noop"
+        },
+        "leftovers": {
+          "type": "noop"
+        }
+      },
+      "edges": [
+        [
+          "START",
+          "home_right"
+        ],
+        [
+          "home_right",
+          "home_left"
+        ],
+        [
+          "home_left",
+          "observe"
+        ],
+        [
+          "observe",
+          "audit"
+        ],
+        [
+          "sorted",
+          "END"
+        ],
+        [
+          "leftovers",
+          "END"
+        ]
+      ],
+      "conditional_edges": {
+        "audit": {
+          "router_field": "route",
+          "mapping": {
+            "sorted": "sorted",
+            "leftovers": "leftovers"
+          }
+        }
+      },
+      "exit": {
+        "router_field": null,
+        "success_values": [
+          "sorted",
+          "leftovers"
+        ]
+      },
+      "on_error": "finish_failed"
+    }
+  }
+}

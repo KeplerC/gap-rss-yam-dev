@@ -1,0 +1,143 @@
+# The shamakg bench: a bimanual i2rt YAM with crank_4310 hands, ONE camera (a D405
+# on the right wrist), read by RoboSimStudio tools/real_run.py --rig. Run it with
+# the bench's own twin:
+#
+#   --task-root ../bench_yam/tasks --task bench_surface_prep/wipe
+#
+# Every number here comes from ~/bosch-crate/yam-bimanual-calib (config.yaml,
+# extrinsics/, robot_configs/README.md) unless it says otherwise. See
+# bench_yam/README.md for what differs from the athena3 rig file
+# (RoboSimStudio/configs/real/yam_bimanual_d405.yaml) and why.
+
+controllers_dir: ../controllers
+# Absolute, because rr-session runs with the controllers checkout as its cwd.
+session_config: /home/shamakg/eric_ws/learning_ws/bench_yam/controllers/yam_bimanual_gap_client_crank.yaml
+# The robot configs (bench_yam/controllers/) build each arm with i2rt's own
+# get_yam_robot, from the i2rt build grasp-anything-agent uses -- vendored in
+# bench_yam/third_party/i2rt_120c3c8 and put AHEAD of the controllers checkout's
+# older i2rt here. (Installing it into the controllers venv would not stick:
+# rr-session starts via `uv run --frozen`, which re-syncs that venv to its lock.)
+session_env:
+  PYTHONPATH: /home/shamakg/eric_ws/learning_ws/bench_yam/third_party/i2rt_120c3c8
+  PYTHONUTF8: "1"
+
+bridge:
+  host: 127.0.0.1
+  port: 9000
+  republish_hz: 100
+
+control_hz: null
+
+# Which bus is which arm is pinned by the ADAPTER, not the kernel name: kernel names
+# follow USB enumeration and can swap between boots. Verified 2026-10-21 (the wrist
+# camera's view of the mat matched the FK of the arm on adapter 00420034...3332 to
+# 1.6 deg, and 21 deg off the other's): right = 00420034594E501820313332 (USB 1-6),
+# left = 004000265548501220373234 (USB 1-5). That boot they were can1 / can0, the
+# reverse of yam-bimanual-calib's config.yaml. Checked again 2026-12-01 (after the
+# 2026-11-01 remount and the 2026-11-10 reboot): the adapters have changed USB ports
+# (…3332 on 1-5, …3234 on 1-6), so right = can0, left = can1 -- what the 2026-11-01
+# hand-eye runs drove (run_055 right on can0, run_056 left on can1) and what
+# yam-bimanual-calib's config.yaml now says. The preflight compares the serials;
+# a mismatch means swap can_interface here AND channel in bench_yam/controllers/.
+# joint_offsets_deg: q_model = q_encoder + offset, fitted by
+# yam-bimanual-calib/scripts/fit_joint_offsets.py against i2rt's YAM v1 -- the arm
+# model the bench twin is built from. The left fit was rejected on held-out
+# evidence there and is zero.
+arms:
+  - name: right
+    bridge_key: right
+    can_interface: can0
+    adapter_serial: "00420034594E501820313332"
+    joint_offsets_deg: [0.0, 0.20, -0.17, -0.28, 1.46, 0.0]
+  - name: left
+    bridge_key: left
+    can_interface: can1
+    adapter_serial: "004000265548501220373234"
+    joint_offsets_deg: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+# The bench's only camera. 640x480 is the stream the twin's camera spec carries
+# the device intrinsics for. The hand-eye extrinsic is in the twin
+# (bench_yam/tasks/bench_surface_prep/task.py). A D405 is designed for 7-50 cm;
+# the look pose the graph perceives from stands ~0.45 m over the mat, so the
+# far bound leaves room past that and cuts the wild returns a stereo pair gives
+# on white foam and chrome.
+# overhead: the ZED-M, in a child process under bench_yam/.venv_ffs (pyzed 4.2 +
+# numpy 1 + torch cu128 + Fast-FoundationStereo). Depth is NOT the SDK's: its
+# classic stereo scattered the chrome bar (4.5% of the tube's pixels >25 mm off
+# it) and NEURAL segfaults on this machine's SDK install. NVlabs
+# Fast-FoundationStereo runs on the SDK's rectified left/right pair instead
+# (research checkpoint 23-36-37, non-commercial licence). It hangs ~0.47 m over
+# the bases looking forward-down, so the bench is 0.3-1.0 m away.
+# If it reports CAMERA NOT DETECTED while on USB:
+#   sudo python3 ~/bosch-crate/crate-washing-demo/scripts/reset_zed_usb.py
+cameras:
+  - name: overhead
+    kind: zed
+    serial: "16347230"
+    python: ~/eric_ws/learning_ws/bench_yam/.venv_ffs/bin/python
+    args: [--depth, ffs,
+           --ffs-dir, ~/eric_ws/learning_ws/bench_yam/third_party/Fast-FoundationStereo,
+           --ffs-ckpt, ~/eric_ws/learning_ws/bench_yam/third_party/Fast-FoundationStereo/weights/weights/23-36-37/model_best_bp2_serialize.pth,
+           --ffs-scale, "0.5"]
+    width: 1280
+    height: 720
+    fps: 15
+    depth: {min_m: 0.20, max_m: 1.20}
+  - name: right_wrist
+    serial: "218722271150"
+    width: 640
+    height: 480
+    fps: 15
+    depth: {min_m: 0.07, max_m: 0.80}
+
+# Crank hands: the real fraction is linear in MOTOR angle, not jaw gap. These are
+# the same [closed, open] limits the robot configs hand the driver (recorded jaw
+# travel, yam-bimanual-calib config.yaml), and the crank law is i2rt's own
+# (robosimstudio_gap/real/crank.py). open_width_m is the crank's stroke, i2rt's
+# stated 0.071 m; measure the real full-open gap with calipers and put it here.
+gripper:
+  open_width_m: 0.071
+  crank:
+    motor_reading_offset: 0.174
+    limits:
+      right: [0.04825666, -2.91733425]
+      left: [0.08525978, -2.88681621]
+
+motion:
+  settle_window_s: 0.25
+  settle_epsilon_rad: 0.002
+  settle_epsilon_m: 0.0005
+  arrival_tolerance_m: 0.015
+  # Off, as in yam-bimanual-calib and grasp-anything-agent: they plan from the
+  # last command and rely on i2rt's gravity compensation; pushing the command by
+  # the residual after a settle is a step input of up to bias_max_rad.
+  correct_steady_state: false
+  max_corrections: 0
+  bias_max_rad: 0.15
+  # Timed streaming, ported from grasp-anything-agent (yam_control/yam_backend.py
+  # stream_joint_path; agent/primitives.py timing, same numbers): each hop takes the
+  # longer of its tool distance at max_tcp_speed and its largest joint change at
+  # max_joint_speed, a move is at least min_move_s, one minimum-jerk profile over the
+  # whole path, from the last commanded setpoint. Without it a move took one
+  # waypoint per 60 Hz tick: 6 cm wipe pieces in 0.13 s (0.45 m/s), transits at
+  # up to 3.6 rad/s, all clamped joint by joint by the hardware agent.
+  max_joint_speed: 0.6
+  max_tcp_speed: 0.1
+  min_move_s: 0.8
+
+stale_after_s: 0.5
+
+# The folded rest, which is where the YAM lives and may lose torque. Joint 3 is at
+# 0.05, its lower limit in the robot configs: commanding 0.0 would be clamped there
+# by the driver, and the steady-state correction would then push at the clamp.
+# at_start is OFF: the graphs perceive from the right wrist camera wherever the
+# arm is when the run starts -- that view is set up by hand to show the bar and
+# the sponge -- and easing to home first would throw it away.
+homing:
+  at_start: false
+  on_exit: true
+  seconds: 6.0
+  home_q: [0.0, 0.0, 0.05, 0.0, 0.0, 0.0]
+
+warmup_frames: 15
+connect_timeout_s: 120
